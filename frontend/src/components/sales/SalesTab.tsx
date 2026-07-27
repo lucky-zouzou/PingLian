@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useCallback } from 'react';
+import { LoadingSpinner } from '../../components/LoadingSpinner';
 import {
   LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip,
   ResponsiveContainer, BarChart, Bar,
@@ -7,7 +8,7 @@ import * as XLSX from 'xlsx';
 import { Plus, Upload, Filter, Download } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { useSales, useInventoryForSales, useSkuPrices } from '../../hooks/useData';
-import { WAREHOUSES, ALL_CHANNELS, DEFAULT_UNIT_PRICE, getChannelOwner } from '../../lib/constants';
+import { WAREHOUSES, ALL_CHANNELS } from '../../lib/constants';
 import { SaleModal } from './SaleModal';
 import { ImportSalesModal } from './ImportSalesModal';
 import type { Warehouse, Channel, SalesRecord } from '../../types/database';
@@ -110,10 +111,9 @@ export function SalesTab() {
   // Stats
   const stats = useMemo(() => {
     const total = filtered.reduce((s, r) => s + r.qty, 0);
-    const totalAmount = filtered.reduce((s, r) => s + (r.amount || r.qty * (prices[r.sku] || DEFAULT_UNIT_PRICE)), 0);
     const uniqueSkus = new Set(filtered.map((r) => r.sku)).size;
-    return { total, totalAmount, uniqueSkus, count: filtered.length };
-  }, [filtered, prices]);
+    return { total, uniqueSkus, count: filtered.length };
+  }, [filtered]);
 
   // Chart data
   const chartData = useMemo(
@@ -133,7 +133,7 @@ export function SalesTab() {
     refetch();
   }, [refetch]);
 
-  if (loading) return <div style={{ padding: 20, color: '#94a3b8' }}>加载中...</div>;
+  if (loading) return <div style={{ padding: 20, color: '#94a3b8' }}><LoadingSpinner /></div>;
   if (error) return <div style={{ padding: 20, color: '#ef4444' }}>加载失败: {error}</div>;
 
   return (
@@ -187,7 +187,6 @@ export function SalesTab() {
         <StatCard label="销售记录" value={fmt(stats.count)} />
         <StatCard label="总销量（件）" value={fmt(stats.total)} />
         <StatCard label="SKU 数" value={fmt(stats.uniqueSkus)} />
-        <StatCard label="销售额(估)" value={`¥${fmt(Math.round(stats.totalAmount))}`} />
       </div>
 
       {/* ===== 图表区 ===== */}
@@ -270,7 +269,6 @@ export function SalesTab() {
               <th style={thStyle}>渠道</th>
               <th style={thStyle}>渠道负责人</th>
               <th style={{ ...thStyle, textAlign: 'right' }}>销量</th>
-              <th style={{ ...thStyle, textAlign: 'right' }}>销售额</th>
             </tr>
           </thead>
           <tbody>
@@ -280,15 +278,12 @@ export function SalesTab() {
                 <td style={tdStyle}>{r.site}</td>
                 <td style={{ ...tdStyle, fontWeight: 500 }}>{r.sku}</td>
                 <td style={{ ...tdStyle, color: '#64748b' }}>{r.channel}</td>
-                <td style={{ ...tdStyle, color: '#64748b' }}>{getChannelOwner(r.site as Warehouse, r.channel as Channel)}</td>
+                <td style={{ ...tdStyle, color: '#94a3b8' }}>—</td>
                 <td style={{ ...tdStyle, textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{fmt(r.qty)}</td>
-                <td style={{ ...tdStyle, textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>
-                  ¥{fmt(r.amount || r.qty * (prices[r.sku] || DEFAULT_UNIT_PRICE))}
-                </td>
               </tr>
             ))}
             {filtered.length === 0 && (
-              <tr><td colSpan={7} style={{ ...tdStyle, textAlign: 'center', color: '#94a3b8', padding: '32px 0' }}>
+              <tr><td colSpan={6} style={{ ...tdStyle, textAlign: 'center', color: '#94a3b8', padding: '32px 0' }}>
                 暂无销售数据
               </td></tr>
             )}

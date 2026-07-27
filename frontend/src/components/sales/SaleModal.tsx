@@ -1,10 +1,9 @@
+import { ButtonSpinner } from '../../components/LoadingSpinner';
 import React, { useState, useMemo } from 'react';
 import { useAuth } from '../../contexts/AuthContext';
 import { WAREHOUSES, ALL_CHANNELS, SITE_CHANNELS, DEFAULT_UNIT_PRICE } from '../../lib/constants';
 import { insertSale } from '../../lib/api';
 import type { Warehouse, Channel, InventoryRecord } from '../../types/database';
-
-const fmt = (n: number): string => n.toLocaleString('zh-CN');
 
 interface SaleModalProps {
   onClose: () => void;
@@ -143,12 +142,6 @@ export function SaleModal({ onClose, onSuccess, inventory, prices }: SaleModalPr
             </div>
           </div>
 
-          {/* 单价预览 */}
-          <div style={{ fontSize: 12, color: '#94a3b8' }}>
-            该 SKU 单价 ¥{unitPrice}/件
-            {qty ? ` · 预计销售额 ¥${fmt(previewAmount)}` : ''}
-          </div>
-
           {error && <div style={{ fontSize: 12, color: '#ef4444' }}>{error}</div>}
 
           <button
@@ -160,7 +153,7 @@ export function SaleModal({ onClose, onSuccess, inventory, prices }: SaleModalPr
               cursor: loading ? 'not-allowed' : 'pointer',
             }}
           >
-            {loading ? '保存中...' : '保存'}
+            {loading ? <ButtonSpinner text="保存中..." /> : '保存'}
           </button>
         </div>
       </div>

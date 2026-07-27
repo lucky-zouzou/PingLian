@@ -1,4 +1,5 @@
 # 环境变量（含密钥，严禁提交）
+.env
 .env.local
 .env.*.local
 
@@ -27,3 +28,7 @@ scripts/backup.json
 # Supabase 本地
 supabase/.branches/
 supabase/.temp/
+
+# 旧版单文件（已迁移到 React 工程，不应部署）
+loong_jump_control_tower.html
+loong_jump_control_tower.jsx

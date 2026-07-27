@@ -1,3 +1,4 @@
+import { ButtonSpinner } from '../../components/LoadingSpinner';
 import React, { useState, useMemo, useCallback } from 'react';
 import * as XLSX from 'xlsx';
 import { useAuth } from '../../contexts/AuthContext';
@@ -262,7 +263,7 @@ export function ImportSalesModal({ onClose, onSuccess, inventory, prices }: Impo
               cursor: loading ? 'not-allowed' : 'pointer',
             }}
           >
-            {loading ? '导入中...' : '确认导入'}
+            {loading ? <ButtonSpinner text="导入中..." /> : '确认导入'}
           </button>
         </div>
       </div>

@@ -483,18 +483,7 @@ ALTER PUBLICATION supabase_realtime ADD TABLE public.new_product_projects;
 -- 19. 种子数据（可选，首次打开时的演示数据）
 -- ============================================
 
--- 印尼 TikTok 渠道真实库存（示例）
-INSERT INTO public.inventory (id, warehouse, channel, sku, name, qty, arrived_at) VALUES
-('印尼-TikTok-H001-1-BLACK-L', '印尼', 'TikTok', 'H001-1-BLACK-L', '龙耀系列布包~黑色~大号', 2847, '2026-07-09'),
-('印尼-TikTok-H001-1-KHAKI-L', '印尼', 'TikTok', 'H001-1-KHAKI-L', '龙耀系列布包~卡其~大号', 1287, '2026-07-09'),
-('印尼-TikTok-H001-1-WHITE-L', '印尼', 'TikTok', 'H001-1-WHITE-L', '龙耀系列布包~纸白~大号', 1245, '2026-07-09'),
-('印尼-TikTok-204-BLACK-F', '印尼', 'TikTok', '204-BLACK-F', '女士斜挎包', 520, '2026-07-09');
-
-INSERT INTO public.inventory (id, warehouse, channel, sku, name, qty, arrived_at) VALUES
-('印尼-Shopee-H001-1-BLACK-L', '印尼', 'Shopee', 'H001-1-BLACK-L', '龙耀系列布包~黑色~大号', 3953, '2026-07-09'),
-('印尼-Shopee-H001-1-KHAKI-L', '印尼', 'Shopee', 'H001-1-KHAKI-L', '龙耀系列布包~卡其~大号', 1787, '2026-07-09'),
-('印尼-Shopee-H001-1-WHITE-L', '印尼', 'Shopee', 'H001-1-WHITE-L', '龙耀系列布包~纸白~大号', 1729, '2026-07-09'),
-('印尼-Shopee-204-BLACK-F', '印尼', 'Shopee', '204-BLACK-F', '女士斜挎包', 722, '2026-07-09');
+-- 库存数据通过后台「批量导入库存」功能录入，不再通过迁移脚本预置种子数据
 
 -- ============================================
 -- 完成

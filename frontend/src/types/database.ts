@@ -166,20 +166,29 @@ export interface Task {
   department: string;
   assignee: string;
   site: Warehouse | null;
-  dueDate: string;
+  // DB columns (snake_case — primary, matches Supabase return)
+  due_date: string;
   type: TaskType;
   stage: number;
   status: TaskStatus;
-  creatorRole: string;
-  createdAt: string;
+  creator_role: string;
+  created_at_date: string;
   log: TaskLog[];
   sku: string | null;
   qty: number | null;
-  skuName: string | null;
-  isStockingPlanTask: boolean;
+  sku_name: string | null;
+  is_stocking_plan_task: boolean;
   month: string | null;
-  planSnapshot: PlanSnapshot | null;
+  plan_snapshot: PlanSnapshot | null;
+  created_at: string;
   updated_at: string;
+  // camelCase aliases for backward compatibility
+  dueDate?: string;
+  creatorRole?: string;
+  createdAt?: string;
+  skuName?: string | null;
+  isStockingPlanTask?: boolean;
+  planSnapshot?: PlanSnapshot | null;
 }
 
 export interface NewProductStageData {
@@ -195,16 +204,27 @@ export interface NewProductProject {
   sku: string;
   name: string;
   qty: number;
-  currentStage: number;
+  // DB columns (snake_case — primary, matches Supabase return)
+  current_stage: number;
   status: NewProductStatus;
-  createdAt: string;
-  creatorRole: string;
-  stageEnteredAt: string;
-  plannedDates: string[];
-  stageData: NewProductStageData;
-  abandonedAt: string | null;
-  abandonReason: string | null;
+  created_at_date: string;
+  creator_role: string;
+  stage_entered_at: string;
+  planned_dates: string[];
+  stage_data: NewProductStageData;
+  abandoned_at: string | null;
+  abandon_reason: string | null;
+  created_at: string;
   updated_at: string;
+  // camelCase aliases for backward compatibility
+  currentStage?: number;
+  createdAt?: string;
+  creatorRole?: string;
+  stageEnteredAt?: string;
+  plannedDates?: string[];
+  stageData?: NewProductStageData;
+  abandonedAt?: string | null;
+  abandonReason?: string | null;
 }
 
 export interface MonthlyStockingSubmission {

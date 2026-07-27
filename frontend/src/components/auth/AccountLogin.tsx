@@ -1,3 +1,4 @@
+import { ButtonSpinner } from '../../components/LoadingSpinner';
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../contexts/AuthContext';
@@ -247,7 +248,7 @@ export function AccountLogin() {
                 cursor: loading ? 'not-allowed' : 'pointer',
               }}
             >
-              {loading ? '登录中...' : '确认登录'}
+              {loading ? <ButtonSpinner text="登录中..." /> : '确认登录'}
             </button>
 
             <p style={{ fontSize: 11, color: '#94a3b8', marginTop: 12, textAlign: 'center' }}>

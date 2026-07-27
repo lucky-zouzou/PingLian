@@ -1,3 +1,4 @@
+import { ButtonSpinner } from '../../components/LoadingSpinner';
 import React, { useState } from 'react';
 import { useAuth } from '../../contexts/AuthContext';
 import { verifyDoorPassword as checkDoorPwd } from '../../lib/api';
@@ -84,7 +85,7 @@ export function DoorLogin({ onUnlock }: DoorLoginProps) {
               transition: 'background 0.2s',
             }}
           >
-            {loading ? '验证中...' : '进入系统'}
+            {loading ? <ButtonSpinner text="验证中..." /> : '进入系统'}
           </button>
         </form>
       </div>

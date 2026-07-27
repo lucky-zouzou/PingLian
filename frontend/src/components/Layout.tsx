@@ -2,6 +2,7 @@ import React from 'react';
 import { Outlet, useNavigate, useLocation } from 'react-router-dom';
 import { Header } from './Header';
 import { useAuth } from '../contexts/AuthContext';
+import { ROLES } from '../lib/constants';
 import type { UserRole } from '../types/database';
 
 type RouteId =
@@ -25,16 +26,16 @@ interface NavItem {
 }
 
 const NAV_ITEMS: NavItem[] = [
-  { id: 'overview', label: '总览', path: '/overview', roles: ['管理员', '运营', '供应链', '工厂', '海运'] },
-  { id: 'sales', label: '销售', path: '/sales', roles: ['管理员', '运营', '供应链', '工厂', '海运'] },
-  { id: 'inventory', label: '库存', path: '/inventory', roles: ['管理员', '运营', '供应链', '工厂', '海运'] },
-  { id: 'production', label: '生产', path: '/production', roles: ['管理员', '供应链', '工厂', '海运'] },
+  { id: 'overview', label: '总览', path: '/overview', roles: ROLES },
+  { id: 'sales', label: '销售', path: '/sales', roles: ROLES },
+  { id: 'inventory', label: '库存', path: '/inventory', roles: ROLES },
+  { id: 'production', label: '生产', path: '/production', roles: ROLES.filter(r => r !== '运营') },
   { id: 'logistics', label: '运输', path: '/logistics', roles: ['管理员', '供应链', '海运'] },
-  { id: 'tasks', label: '任务', path: '/tasks', roles: ['管理员', '运营', '供应链', '工厂', '海运'] },
-  { id: 'newproduct', label: '新品计划', path: '/newproduct', roles: ['管理员', '运营', '供应链', '工厂'] },
+  { id: 'tasks', label: '任务', path: '/tasks', roles: ROLES },
+  { id: 'newproduct', label: '新品计划', path: '/newproduct', roles: ROLES.filter(r => r !== '海运') },
   { id: 'approval', label: '审批', path: '/approval', roles: ['管理员', '运营', '供应链'] },
-  { id: 'alerts', label: '预警中心', path: '/alerts', roles: ['管理员', '运营', '供应链', '工厂', '海运'] },
-  { id: 'log', label: '修改日志', path: '/log', roles: ['管理员', '供应链', '工厂', '海运'] },
+  { id: 'alerts', label: '预警中心', path: '/alerts', roles: ROLES },
+  { id: 'log', label: '修改日志', path: '/log', roles: ROLES.filter(r => r !== '运营') },
   { id: 'accounts', label: '账户管理', path: '/accounts', roles: ['管理员'] },
 ];
 
@@ -48,7 +49,7 @@ export function Layout() {
   // 如果当前路径不在可见导航中，保持在当前页（由路由守卫处理重定向）
   const isActive = (path: string) => {
     if (path === '/overview') return location.pathname === '/overview' || location.pathname === '/';
-    return location.pathname.startsWith(path);
+    return location.pathname === path || location.pathname.startsWith(path + '/');
   };
 
   return (

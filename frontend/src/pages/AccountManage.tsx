@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import { LoadingSpinner } from '../components/LoadingSpinner';
 import { Trash2, UserPlus, RefreshCw, Key } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { fetchUserProfiles, deleteAccount, createAccount, resetAccountPassword } from '../lib/api';
@@ -102,7 +103,7 @@ export function AccountManagePage() {
 
       {/* Table */}
       {loading ? (
-        <div style={{ color: '#94a3b8' }}>加载中...</div>
+        <div style={{ color: '#94a3b8' }}><LoadingSpinner /></div>
       ) : (
         <div style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: 12, overflow: 'auto' }}>
           <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>

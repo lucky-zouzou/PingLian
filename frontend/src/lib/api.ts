@@ -1,10 +1,23 @@
 import { supabase } from './supabase';
 import type {
-  Batch, SalesRecord, InventoryRecord, Task, SkuPrice,
+  Batch, SalesRecord, InventoryRecord, Task, SkuPrice, TaskLog,
   MonthlyStockingSubmission, NewProductProject, ChangeLogEntry,
   UserProfile,
   Warehouse, Channel, UserRole,
 } from '../types/database';
+import {
+  APPROVAL_TASK_TYPES,
+  TASK_STAGES_APPROVAL,
+  TASK_STAGES_NORMAL,
+  NEW_PRODUCT_STAGES,
+  NEW_PRODUCT_STAGE_DAYS,
+  NEW_PRODUCT_GATE_STAGES,
+  DEFAULT_UNIT_PRICE,
+  DEFAULT_FACTORY,
+  DEFAULT_BATCH_QTY,
+  BATCH_PLANNED_DATE_OFFSETS,
+} from './constants';
+import { addDays } from './utils';
 
 // ============================================
 // Door Password
@@ -84,7 +97,7 @@ export async function importSalesBatch(
 
   for (const row of previewRows) {
     const id = `${meta.date}-${meta.site}-${meta.channel}-${row.sku}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-    const price = prices[row.sku] || 95;
+    const price = prices[row.sku] || DEFAULT_UNIT_PRICE;
     salesRows.push({
       id,
       date: meta.date,
@@ -132,6 +145,92 @@ export async function fetchInventory(
   return (data || []) as InventoryRecord[];
 }
 
+/** 批量导入库存：按 SKU 匹配 upsert，已有的更新数量，没有的新增 */
+export async function importInventoryBatch(
+  rows: { sku: string; name: string; qty: number; arrivedAt?: string }[],
+  site: string,
+  channel: string,
+): Promise<{ updated: number; created: number }> {
+  const today = new Date().toISOString().slice(0, 10);
+
+  // 先查询该站点+渠道下的现有库存记录
+  const { data: existing } = await supabase
+    .from('inventory')
+    .select('id, sku')
+    .eq('warehouse', site)
+    .eq('channel', channel);
+
+  const existingSkuMap = new Map<string, string>();
+  (existing || []).forEach((r) => existingSkuMap.set(r.sku, r.id));
+
+  let updated = 0;
+  const updates: Promise<unknown>[] = [];
+  const newRows: Record<string, unknown>[] = [];
+
+  for (const row of rows) {
+    if (!row.sku || row.qty < 0) continue;
+    const arrivedAt = row.arrivedAt || today;
+    const existingId = existingSkuMap.get(row.sku);
+    if (existingId) {
+      updated++;
+      updates.push(
+        supabase.from('inventory').update({
+          qty: row.qty,
+          name: row.name || undefined,
+          arrived_at: arrivedAt,
+        }).eq('id', existingId)
+      );
+    } else {
+      newRows.push({
+        id: `${site}-${channel}-${row.sku}`,
+        warehouse: site,
+        channel,
+        sku: row.sku,
+        name: row.name || '',
+        qty: row.qty,
+        arrived_at: arrivedAt,
+      });
+    }
+  }
+
+  // 并行执行所有更新
+  if (updates.length > 0) await Promise.all(updates);
+
+  // 批量插入新记录
+  if (newRows.length > 0) {
+    const { error: insertErr } = await supabase.from('inventory').insert(newRows);
+    if (insertErr) throw insertErr;
+  }
+
+  return { updated, created: newRows.length };
+}
+
+/** 直接更新单条库存数量 */
+export async function updateInventoryQty(id: string, qty: number): Promise<void> {
+  const { error } = await supabase
+    .from('inventory')
+    .update({ qty, arrived_at: new Date().toISOString().slice(0, 10) })
+    .eq('id', id);
+  if (error) throw error;
+}
+
+/** 新增单条库存记录 */
+export async function insertInventoryRecord(record: {
+  warehouse: string; channel: string; sku: string; name: string; qty: number; arrivedAt?: string;
+}): Promise<void> {
+  const id = `${record.warehouse}-${record.channel}-${record.sku}`;
+  const { error } = await supabase.from('inventory').upsert({
+    id,
+    warehouse: record.warehouse,
+    channel: record.channel,
+    sku: record.sku,
+    name: record.name,
+    qty: record.qty,
+    arrived_at: record.arrivedAt || new Date().toISOString().slice(0, 10),
+  }, { onConflict: 'id' });
+  if (error) throw error;
+}
+
 // ============================================
 // Batches
 // ============================================
@@ -155,6 +254,185 @@ export async function fetchTasks(site?: Warehouse | null): Promise<Task[]> {
   return (data || []) as Task[];
 }
 
+/** 推进任务到下一阶段（审批通过） */
+export async function advanceTask(
+  taskId: string,
+  operatorRole: string,
+  comment?: string,
+): Promise<void> {
+  // 1. 获取当前任务
+  const { data: task, error: fetchErr } = await supabase
+    .from('tasks')
+    .select('*')
+    .eq('id', taskId)
+    .single();
+  if (fetchErr || !task) throw fetchErr || new Error('任务不存在');
+  if (task.status === '已完成' || task.status === '已驳回') throw new Error('任务已完成或已驳回，无法推进');
+
+  const stagesArr = APPROVAL_TASK_TYPES.includes(task.type as typeof APPROVAL_TASK_TYPES[number])
+    ? TASK_STAGES_APPROVAL
+    : TASK_STAGES_NORMAL;
+  const newStage = Math.min(task.stage + 1, stagesArr.length - 1);
+  const nextStageName = stagesArr[newStage];
+  const newStatus = newStage === stagesArr.length - 1 ? '已完成' : '进行中';
+  const isApproval = stagesArr === TASK_STAGES_APPROVAL;
+
+  const logEntry: TaskLog = {
+    at: new Date().toISOString().slice(0, 10),
+    by: operatorRole,
+    text: comment
+      ? `${isApproval ? '通过' : '推进'}：${comment}`
+      : (isApproval ? '通过审批' : `推进至「${nextStageName}」`),
+  };
+  const newLog = [...((task.log as TaskLog[]) || []), logEntry];
+
+  // 2. 更新任务
+  const { error: updateErr } = await supabase
+    .from('tasks')
+    .update({ stage: newStage, status: newStatus, log: newLog, updated_at: new Date().toISOString() })
+    .eq('id', taskId);
+  if (updateErr) throw updateErr;
+
+  // 3. 写入变更日志
+  await supabase.from('change_log').insert({
+    at: new Date().toISOString(),
+    role: operatorRole,
+    operator: operatorRole,
+    entity: '任务',
+    entity_id: taskId,
+    action: isApproval ? '审批通过' : '推进任务',
+    detail: `${task.title} → ${nextStageName}${comment ? `（备注：${comment}）` : ''}`,
+  });
+}
+
+/** 驳回任务 */
+export async function rejectTaskApi(
+  taskId: string,
+  operatorRole: string,
+  reason?: string,
+): Promise<void> {
+  // 1. 获取当前任务
+  const { data: task, error: fetchErr } = await supabase
+    .from('tasks')
+    .select('*')
+    .eq('id', taskId)
+    .single();
+  if (fetchErr || !task) throw fetchErr || new Error('任务不存在');
+  if (task.status === '已完成' || task.status === '已驳回') throw new Error('任务已完成或已驳回，无法再次驳回');
+
+  const logEntry: TaskLog = {
+    at: new Date().toISOString().slice(0, 10),
+    by: operatorRole,
+    text: `驳回${reason ? `：${reason}` : ''}`,
+  };
+  const newLog = [...((task.log as TaskLog[]) || []), logEntry];
+
+  // 2. 更新任务
+  const { error: updateErr } = await supabase
+    .from('tasks')
+    .update({ status: '已驳回', log: newLog, updated_at: new Date().toISOString() })
+    .eq('id', taskId);
+  if (updateErr) throw updateErr;
+
+  // 3. 写入变更日志
+  await supabase.from('change_log').insert({
+    at: new Date().toISOString(),
+    role: operatorRole,
+    operator: operatorRole,
+    entity: '任务',
+    entity_id: taskId,
+    action: '驳回',
+    detail: `${task.title}${reason ? `（原因：${reason}）` : ''}`,
+  });
+}
+
+/** 重新提交已驳回的任务 */
+export async function reopenTask(
+  taskId: string,
+  operatorRole: string,
+  resetStage: number,
+): Promise<void> {
+  const { data: task, error: fetchErr } = await supabase
+    .from('tasks')
+    .select('*')
+    .eq('id', taskId)
+    .single();
+  if (fetchErr || !task) throw fetchErr || new Error('任务不存在');
+
+  const logEntry: TaskLog = {
+    at: new Date().toISOString().slice(0, 10),
+    by: operatorRole,
+    text: '重新提交',
+  };
+  const newLog = [...((task.log as TaskLog[]) || []), logEntry];
+
+  const { error: updateErr } = await supabase
+    .from('tasks')
+    .update({
+      stage: resetStage,
+      status: resetStage === 0 ? '待处理' : '进行中',
+      log: newLog,
+      updated_at: new Date().toISOString(),
+    })
+    .eq('id', taskId);
+  if (updateErr) throw updateErr;
+
+  await supabase.from('change_log').insert({
+    at: new Date().toISOString(),
+    role: operatorRole,
+    operator: operatorRole,
+    entity: '任务',
+    entity_id: taskId,
+    action: '重新提交',
+    detail: task.title,
+  });
+}
+
+/** 创建新任务/申请 */
+export async function createTask(params: {
+  title: string;
+  department: string;
+  assignee: string;
+  site: Warehouse | null;
+  dueDate: string;
+  type: string;
+  creatorRole: string;
+  sku?: string | null;
+  qty?: number | null;
+  skuName?: string | null;
+}): Promise<string> {
+  const id = `T-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const { error } = await supabase.from('tasks').insert({
+    id,
+    title: params.title,
+    department: params.department,
+    assignee: params.assignee,
+    site: params.site,
+    due_date: params.dueDate,
+    type: params.type,
+    stage: 0,
+    status: APPROVAL_TASK_TYPES.includes(params.type as typeof APPROVAL_TASK_TYPES[number]) ? '进行中' : '待处理',
+    creator_role: params.creatorRole,
+    sku: params.sku || null,
+    qty: params.qty || null,
+    sku_name: params.skuName || null,
+    log: [{ at: new Date().toISOString().slice(0, 10), by: params.creatorRole, text: '提交申请' }],
+  });
+  if (error) throw error;
+
+  await supabase.from('change_log').insert({
+    at: new Date().toISOString(),
+    role: params.creatorRole,
+    operator: params.creatorRole,
+    entity: '任务',
+    entity_id: id,
+    action: '提交',
+    detail: `${params.title}（${params.type}）`,
+  });
+
+  return id;
+}
+
 // ============================================
 // New Product Projects
 // ============================================
@@ -165,6 +443,186 @@ export async function fetchNewProductProjects(): Promise<NewProductProject[]> {
     .order('created_at', { ascending: false });
   if (error) throw error;
   return (data || []) as NewProductProject[];
+}
+
+/** 创建新品孵化项目（仅管理员） */
+export async function createNewProductProject(params: {
+  sku: string;
+  name: string;
+  developReason: string;
+  creatorRole: string;
+}): Promise<void> {
+  const today = new Date().toISOString().slice(0, 10);
+  const id = `NP-${Date.now()}`;
+
+  // 计算各阶段计划日期
+  const plannedDates: string[] = [];
+  let cursor = today;
+  NEW_PRODUCT_STAGE_DAYS.forEach((d) => {
+    plannedDates.push(cursor);
+    if (d) {
+      const dt = new Date(cursor);
+      dt.setDate(dt.getDate() + d);
+      cursor = dt.toISOString().slice(0, 10);
+    }
+  });
+
+  const stageData: Record<string, unknown> = {
+    0: { developReason: params.developReason.trim(), submittedBy: params.creatorRole, submittedAt: today },
+  };
+
+  const { error } = await supabase.from('new_product_projects').insert({
+    id,
+    sku: params.sku.trim(),
+    name: params.name.trim(),
+    qty: DEFAULT_BATCH_QTY,
+    current_stage: 1,
+    status: '进行中',
+    created_at_date: today,
+    creator_role: params.creatorRole,
+    stage_entered_at: today,
+    planned_dates: plannedDates,
+    stage_data: stageData,
+  });
+  if (error) throw error;
+
+  await supabase.from('change_log').insert({
+    at: new Date().toISOString(),
+    role: params.creatorRole,
+    operator: params.creatorRole,
+    entity: '新品孵化',
+    entity_id: id,
+    action: '选款立项',
+    detail: `新增新品孵化项目：${params.sku.trim()}(${params.name.trim()})，开发理由：${params.developReason.trim()}`,
+  });
+}
+
+/** 推进新品孵化项目到下一阶段 */
+export async function advanceNewProductStage(
+  projectId: string,
+  stageData: Record<string, unknown>,
+  operatorRole: string,
+): Promise<void> {
+  const { data: project, error: fetchErr } = await supabase
+    .from('new_product_projects')
+    .select('*')
+    .eq('id', projectId)
+    .single();
+  if (fetchErr || !project) throw fetchErr || new Error('项目不存在');
+  if (project.status !== '进行中') throw new Error('项目非进行中状态');
+  if (project.current_stage >= NEW_PRODUCT_STAGES.length - 1) throw new Error('项目已处于最终阶段，无法继续推进');
+
+  const today = new Date().toISOString().slice(0, 10);
+  const nextStage = project.current_stage + 1;
+  const isFinal = nextStage >= NEW_PRODUCT_STAGES.length - 1;
+
+  const enrichedData = { ...stageData, submittedBy: operatorRole, submittedAt: today };
+  const newStageData = { ...(project.stage_data as Record<string, unknown>), [project.current_stage]: enrichedData };
+
+  const { error: updateErr } = await supabase
+    .from('new_product_projects')
+    .update({
+      current_stage: nextStage,
+      stage_entered_at: today,
+      stage_data: newStageData,
+      status: isFinal ? '已完成' : '进行中',
+      updated_at: new Date().toISOString(),
+    })
+    .eq('id', projectId);
+  if (updateErr) throw updateErr;
+
+  const stageName = NEW_PRODUCT_STAGES[project.current_stage];
+  const nextStageName = NEW_PRODUCT_STAGES[nextStage];
+  await supabase.from('change_log').insert({
+    at: new Date().toISOString(),
+    role: operatorRole,
+    operator: operatorRole,
+    entity: '新品孵化',
+    entity_id: projectId,
+    action: '推进阶段',
+    detail: `${project.sku}(${project.name}) 「${stageName}」完成，进入「${nextStageName}」`,
+  });
+
+  // 最后阶段完成后自动生成"新品"类型生产批次
+  if (isFinal) {
+    const batchId = `B-NPPROJECT-${projectId}`;
+    const { data: existingBatch } = await supabase.from('batches').select('id').eq('id', batchId).single();
+    if (!existingBatch) {
+      const batchToday = today;
+      const plannedDates = BATCH_PLANNED_DATE_OFFSETS.map(offset => addDays(batchToday, offset));
+      await supabase.from('batches').insert({
+        id: batchId,
+        sku: project.sku,
+        name: project.name,
+        type: '新品',
+        qty: project.qty || DEFAULT_BATCH_QTY,
+        factory: DEFAULT_FACTORY,
+        current_stage: 0,
+        submitted_at: batchToday,
+        creator_role: '供应链',
+        planned_dates: plannedDates,
+        actual_dates: plannedDates.map(() => null),
+        split_delivery: false,
+        shipments: [],
+        delay_note: '',
+        note: `新品孵化通过打板确认，自动生成首批生产批次（项目：${projectId}）`,
+        urgent: false,
+      });
+      await supabase.from('change_log').insert({
+        at: new Date().toISOString(),
+        role: operatorRole,
+        operator: operatorRole,
+        entity: '批次',
+        entity_id: batchId,
+        action: '新品孵化自动生成批次',
+        detail: `新品孵化项目 ${project.sku}(${project.name}) 打板通过，自动生成新品批次 ${batchId}`,
+      });
+    }
+  }
+}
+
+/** 放弃新品孵化项目（仅关隘阶段可操作） */
+export async function abandonNewProductProject(
+  projectId: string,
+  reason: string,
+  stageData: Record<string, unknown>,
+  operatorRole: string,
+): Promise<void> {
+  const { data: project, error: fetchErr } = await supabase
+    .from('new_product_projects')
+    .select('*')
+    .eq('id', projectId)
+    .single();
+  if (fetchErr || !project) throw fetchErr || new Error('项目不存在');
+  if (project.status !== '进行中') throw new Error('项目非进行中状态');
+  if (!NEW_PRODUCT_GATE_STAGES.includes(project.current_stage)) throw new Error('当前阶段不允许放弃，仅关隘阶段（种草测试、财务测算）可操作');
+
+  const today = new Date().toISOString().slice(0, 10);
+  const enrichedData = { ...stageData, note: reason, submittedBy: operatorRole, submittedAt: today };
+  const newStageData = { ...(project.stage_data as Record<string, unknown>), [project.current_stage]: enrichedData };
+
+  const { error: updateErr } = await supabase
+    .from('new_product_projects')
+    .update({
+      status: '已放弃',
+      abandoned_at: today,
+      abandon_reason: reason,
+      stage_data: newStageData,
+      updated_at: new Date().toISOString(),
+    })
+    .eq('id', projectId);
+  if (updateErr) throw updateErr;
+
+  const stageName = NEW_PRODUCT_STAGES[project.current_stage];
+  await supabase.from('change_log').insert({
+    at: new Date().toISOString(),
+    role: operatorRole,
+    operator: operatorRole,
+    entity: '新品孵化',
+    entity_id: projectId,
+    action: '放弃项目',
+    detail: `${project.sku}(${project.name}) 在「${stageName}」阶段决定放弃：${reason}`,
+  });
 }
 
 // ============================================

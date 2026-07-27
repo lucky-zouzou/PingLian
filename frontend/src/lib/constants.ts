@@ -60,6 +60,9 @@ export const TASK_STAGES_APPROVAL = ['提交申请', '供应链评估', '审批�
 export const APPROVAL_TASK_TYPES: TaskType[] = ['紧急插单申请', '延期申请', '备货计划审批', '新品立项申请'];
 export const isApprovalTaskType = (type: TaskType) => APPROVAL_TASK_TYPES.includes(type);
 
+// 可通过创建模态框直接创建的审批类型（排除备货计划审批，它由月度备货流程自动生成）
+export const CREATABLE_APPROVAL_TYPES = APPROVAL_TASK_TYPES.filter(t => t !== '备货计划审批');
+
 // 审批阶段负责人
 export const TASK_APPROVAL_STAGE_OWNER: UserRole[] = ['运营', '供应链', '管理员', '运营'];
 
@@ -103,9 +106,39 @@ export const getChannelOwner = (site: Warehouse, channel: Channel): string =>
 export const ARCHIVE_AFTER_DAYS = 14;
 export const SELLTHROUGH_ALERT_DAYS = 45;
 export const DEFAULT_UNIT_PRICE = 95;
+export const DEFAULT_BATCH_QTY = 3000;        // 新品孵化/批次默认生产数量
+export const AGING_OVERDUE_DAYS = 60;         // 库龄超期阈值
+export const AGING_WARN_DAYS = 30;            // 库龄预警阈值
+
+// 批次计划日期偏移（从 submitted_at 起算，共 8 个阶段）
+export const BATCH_PLANNED_DATE_OFFSETS = [0, 3, 33, 37, 49, 51, 53, 55];
+
+// 审批任务类型→默认截止日偏移（天）
+export const APPROVAL_TYPE_DUE_DAYS: Record<string, number> = {
+  '紧急插单申请': 2,
+  '新品立项申请': 5,
+  '延期申请': 3,
+};
+export const APPROVAL_DEFAULT_DUE_DAYS = 5;   // 非审批类默认截止偏移
 export const APP_PASSWORD = '88888888';
 export const DEFAULT_ACCOUNT_PASSWORD = '88888888';
 export const WAREHOUSE_STAGE_INDEX = 5;
+
+// ---- 责任部门（可在任务/审批中担任负责人的角色子集） ----
+export const DEPARTMENTS = ['运营', '供应链', '工厂'];
+
+// ---- 任务预设模板 ----
+export interface TaskPreset { label: string; title: string; type: string; department: string; }
+export const TASK_PRESETS_APPROVAL: TaskPreset[] = [
+  { label: '断货紧急插单', title: '断货预警：申请紧急插单', type: '紧急插单申请', department: '供应链' },
+  { label: '新品立项申请', title: '新品首批备货立项申请', type: '新品立项申请', department: '供应链' },
+  { label: '延期申请', title: '生产/发货延期申请', type: '延期申请', department: '供应链' },
+];
+export const TASK_PRESETS_FULL: TaskPreset[] = [
+  ...TASK_PRESETS_APPROVAL,
+  { label: '超期库存清仓', title: '超期库存清仓方案', type: '日常任务', department: '运营' },
+  { label: '日常巡检', title: '日常库存/销售巡检', type: '日常任务', department: '运营' },
+];
 
 // ---- 站点英文缩写 ----
 const SITE_CODE: Record<Warehouse, string> = {
