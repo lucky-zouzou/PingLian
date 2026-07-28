@@ -26,10 +26,9 @@ supabase functions deploy advance-batch --project-ref caksmdqlmwsdnnwsaelb
 - **UI**：完全内联样式（inline styles），不使用 Tailwind 或任何 CSS 框架；图标库 lucide-react；图表库 recharts
 - **路由**：React Router v7 (BrowserRouter)
 
-### 认证模型（双层）
+### 认证模型
 
-1. **门禁密码**：`app_config` 表中 `door_password` 字段验证（默认 `88888888`）
-2. **账号登录**：Supabase Auth `signInWithPassword`，邮箱格式为 `<role>@loongjump.internal` 或 `ops-<channel>-<siteCode>@loongjump.internal`，默认密码 `88888888`
+**账号登录**：Supabase Auth `signInWithPassword`，邮箱格式为 `<role>@loongjump.internal` 或 `ops-<channel>-<siteCode>@loongjump.internal`，默认密码 `88888888`
 
 用户角色五种：`管理员`、`运营`、`供应链`、`工厂`、`海运`。角色元数据（role/site/channel/display_name）存在 `user_metadata` 中，`AuthContext` 从 session 读取。
 

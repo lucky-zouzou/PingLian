@@ -47,7 +47,7 @@ const ChangeLogPage = lazy(() =>
 );
 
 function AppContent() {
-  const { isDoorUnlocked, user, role, isLoading } = useAuth();
+  const { user, role, isLoading } = useAuth();
 
   // ---- 加载中 ----
   if (isLoading) {
@@ -62,7 +62,7 @@ function AppContent() {
   }
 
   // ---- 账号登录 ----
-  if (!isDoorUnlocked || !user || !role) {
+  if (!user || !role) {
     return <AccountLogin />;
   }
 

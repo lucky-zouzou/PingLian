@@ -267,7 +267,7 @@ Loong Jump（龙跃）是一个面向跨境东南亚电商的**供应链全链�
 | 表 | 说明 | 关键字段（snake_case，匹配 DB） |
 |----|------|---------|
 | `user_profiles` | 用户档案 | role, site, channel, display_name |
-| `app_config` | 应用配置 | door_password 等 |
+| `app_config` | 应用配置 | 系统配置键值对 |
 | `sku_prices` | SKU 单价 | sku (PK), price（`DEFAULT_UNIT_PRICE` = 95） |
 | `sales` | 销售记录 | date, site, channel, sku, qty, amount |
 | `inventory` | 库存 | warehouse, channel, sku, qty, arrived_at |

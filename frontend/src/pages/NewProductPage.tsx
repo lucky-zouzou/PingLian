@@ -125,7 +125,7 @@ function ProjectCard({ project, canAct, sla, onAdvance, onAbandon }: {
             {project.name} <span style={{ fontWeight: 400, color: '#94a3b8' }}>· {project.sku} · {project.id}</span>
           </div>
           <div style={{ fontSize: 12, color: '#94a3b8', marginTop: 2 }}>
-            开发理由：{sd[0]?.developReason ?? '—'} · 立项于 {project.created_at_date} · 首批目标 {fmt(project.qty)} 件
+            开发理由：{(sd[0]?.developReason as string) || '—'} · 立项于 {project.created_at_date} · 首批目标 {fmt(project.qty)} 件
           </div>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
@@ -269,7 +269,7 @@ export function NewProductPage() {
   // ---- 权限判断 ----
   const canActOnStage = useCallback((p: NewProductProject) => {
     if (p.status !== '进行中') return false;
-    const owner = NEW_PRODUCT_STAGE_OWNER[p.currentStage];
+    const owner = NEW_PRODUCT_STAGE_OWNER[p.current_stage];
     if (isAdmin) return true;
     if (owner === '运营') return siteScoped;
     return !siteScoped && role === owner;

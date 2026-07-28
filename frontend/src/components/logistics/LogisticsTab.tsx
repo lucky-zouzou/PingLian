@@ -10,7 +10,7 @@ import {
   SHIPMENT_STAGES, SHIPMENT_STAGE_OWNER,
   MANAGEMENT_ROLES, DEFAULT_FACTORY, ARCHIVE_AFTER_DAYS,
 } from '../../lib/constants';
-import type { Batch, Shipment } from '../../types/database';
+import type { Batch, BatchAllocation, Shipment } from '../../types/database';
 import { supabase } from '../../lib/supabase';
 import {
   fmt, todayStr, isBatchDone, isBatchArchived,
@@ -244,7 +244,7 @@ export function LogisticsTab() {
     if (!error) await refreshBatches();
   };
 
-  const proposeShipmentAlloc = async (batchId: string, shipmentId: string, qty: number, allocations: { site: string; qty: number }[]) => {
+  const proposeShipmentAlloc = async (batchId: string, shipmentId: string, qty: number, allocations: BatchAllocation[]) => {
     const batch = batches.find(b => b.id === batchId);
     if (!batch) return;
     const shipments = [...(batch.shipments || [])];

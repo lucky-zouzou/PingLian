@@ -95,7 +95,7 @@ BEGIN
 
   -- 创建 user_profile
   INSERT INTO public.user_profiles (id, role, site, channel, display_name)
-  VALUES (v_user_id, p_role::user_role_type, NULLIF(p_site, '')::warehouse_type, NULLIF(p_channel, '')::channel_type, p_display_name);
+  VALUES (v_user_id, p_role::public.user_role_type, NULLIF(p_site, '')::public.warehouse_type, NULLIF(p_channel, '')::public.channel_type, p_display_name);
 
   RETURN jsonb_build_object('success', true, 'user_id', v_user_id);
 END;

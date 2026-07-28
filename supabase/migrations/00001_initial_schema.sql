@@ -35,9 +35,9 @@ BEGIN
   INSERT INTO public.user_profiles (id, role, site, channel, display_name)
   VALUES (
     NEW.id,
-    COALESCE(NEW.raw_user_meta_data->>'role', '管理员')::user_role_type,
-    NULLIF(NEW.raw_user_meta_data->>'site', '')::warehouse_type,
-    NULLIF(NEW.raw_user_meta_data->>'channel', '')::channel_type,
+    COALESCE(NEW.raw_user_meta_data->>'role', '管理员')::public.user_role_type,
+    NULLIF(NEW.raw_user_meta_data->>'site', '')::public.warehouse_type,
+    NULLIF(NEW.raw_user_meta_data->>'channel', '')::public.channel_type,
     COALESCE(NEW.raw_user_meta_data->>'display_name', '管理员')
   );
   RETURN NEW;
@@ -56,9 +56,6 @@ CREATE TABLE public.app_config (
   value      TEXT NOT NULL,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
-
--- 门禁密码种子数据
-INSERT INTO public.app_config (key, value) VALUES ('door_password', '88888888');
 
 -- ============================================
 -- 5. SKU 单价表
@@ -365,7 +362,8 @@ $$ LANGUAGE sql STABLE;
 CREATE POLICY app_config_select ON public.app_config FOR SELECT USING (true);
 CREATE POLICY app_config_admin ON public.app_config FOR ALL USING (public.is_admin());
 
--- ---- user_profiles: 用户查看自己的，管理员全部 ----
+-- ---- user_profiles: 登录页需要公开读取，已登录用户查看自己的，管理员全部 ----
+CREATE POLICY user_profiles_public_select ON public.user_profiles FOR SELECT USING (true);
 CREATE POLICY user_profiles_self ON public.user_profiles FOR SELECT
   USING (auth.uid() = id OR public.is_admin());
 
@@ -480,10 +478,53 @@ ALTER PUBLICATION supabase_realtime ADD TABLE public.sales;
 ALTER PUBLICATION supabase_realtime ADD TABLE public.new_product_projects;
 
 -- ============================================
--- 19. 种子数据（可选，首次打开时的演示数据）
+-- 19. 权限授予（anon / authenticated）
 -- ============================================
 
--- 库存数据通过后台「批量导入库存」功能录入，不再通过迁移脚本预置种子数据
+-- anon: 登录页需要读取 user_profiles 展示账号列表
+GRANT SELECT ON public.user_profiles TO anon;
+GRANT SELECT ON public.app_config TO anon;
+GRANT SELECT ON public.sku_prices TO anon;
+
+-- authenticated: 登录后的正常读写
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.user_profiles TO authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.app_config TO authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.sku_prices TO authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.sales TO authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.inventory TO authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.batches TO authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.tasks TO authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.new_product_projects TO authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.monthly_stocking_submissions TO authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.monthly_plan_confirmations TO authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.monthly_plan_adjustments TO authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.change_log TO authenticated;
+
+-- ============================================
+-- 20. 种子数据
+-- ============================================
+
+-- 默认管理员账号（admin@loongjump.internal / 88888888）
+-- 触发器 handle_new_user 会自动创建对应的 user_profiles 记录
+INSERT INTO auth.users (
+  instance_id, id, aud, "role", email,
+  encrypted_password, email_confirmed_at,
+  raw_app_meta_data, raw_user_meta_data,
+  created_at, updated_at,
+  confirmation_token, email_change,
+  email_change_token_new, recovery_token
+) VALUES (
+  '00000000-0000-0000-0000-000000000000',
+  gen_random_uuid(),
+  'authenticated',
+  'authenticated',
+  'admin@loongjump.internal',
+  extensions.crypt('88888888', extensions.gen_salt('bf', 10)),
+  now(),
+  '{"provider":"email","providers":["email"]}',
+  '{"role":"管理员","display_name":"管理员"}',
+  now(), now(), '', '', '', ''
+);
 
 -- ============================================
 -- 完成

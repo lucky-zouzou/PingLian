@@ -10,7 +10,7 @@ import {
   ARCHIVE_AFTER_DAYS,
   WAREHOUSES, SITE_SHARE,
 } from '../../lib/constants';
-import type { Batch, Shipment } from '../../types/database';
+import type { Batch, BatchAllocation, Shipment } from '../../types/database';
 
 // ============================================
 // Shared Helpers
@@ -115,7 +115,7 @@ export function getShipSubStageSLA(b: Batch): { targetDays: number; remaining: n
   return { targetDays, remaining, overdue: remaining < 0, approaching: remaining >= 0 && remaining <= 1 };
 }
 
-export function defaultAllocation(totalQty: number): { site: string; qty: number }[] {
+export function defaultAllocation(totalQty: number): BatchAllocation[] {
   const raw = WAREHOUSES.map((site) => ({ site, qty: Math.round(totalQty * (SITE_SHARE[site] || 0.13)) }));
   const diff = totalQty - raw.reduce((a, r) => a + r.qty, 0);
   if (diff !== 0) raw[0].qty += diff;
@@ -371,7 +371,7 @@ export function DelayNoteBox({ note, noteBy, noteAt, canEdit, onSave }: {
 // AllocationEditor - 供应链分配编辑器
 // ============================================
 export function AllocationEditor({ initialQty, initialAllocations, onSubmit, submitLabel }: {
-  initialQty: number; initialAllocations: { site: string; qty: number }[]; onSubmit: (qty: number, allocations: { site: string; qty: number }[]) => void; submitLabel: string;
+  initialQty: number; initialAllocations: BatchAllocation[]; onSubmit: (qty: number, allocations: BatchAllocation[]) => void; submitLabel: string;
 }) {
   const [qty, setQty] = useState(initialQty);
   const [rows, setRows] = useState(initialAllocations && initialAllocations.length ? initialAllocations : defaultAllocation(initialQty));
@@ -449,7 +449,7 @@ export function SiteConfirmRow({ site, proposedQty, confirmed, canConfirm, onCon
 export function ShipConfirmPanel({ batch, canPropose, canConfirmSite, canDispatch, subStageSLA, onPropose, onConfirmSite, onDispatch }: {
   batch: Batch; canPropose: boolean; canConfirmSite: (site: string) => boolean; canDispatch: boolean;
   subStageSLA: ReturnType<typeof getShipSubStageSLA>;
-  onPropose: (qty: number, allocations: { site: string; qty: number }[]) => void;
+  onPropose: (qty: number, allocations: BatchAllocation[]) => void;
   onConfirmSite: (site: string, qty: number) => void;
   onDispatch: () => void;
 }) {
@@ -515,7 +515,7 @@ export function ShipConfirmPanel({ batch, canPropose, canConfirmSite, canDispatc
 // ============================================
 export function ShipmentConfirmPanel({ s, batchId, canPropose, canConfirmSite, canDispatch, onPropose, onConfirmSite, onDispatch }: {
   s: Shipment; batchId: string; canPropose: boolean; canConfirmSite: (site: string) => boolean; canDispatch: boolean;
-  onPropose: (qty: number, allocations: { site: string; qty: number }[]) => void;
+  onPropose: (qty: number, allocations: BatchAllocation[]) => void;
   onConfirmSite: (site: string, qty: number) => void;
   onDispatch: () => void;
 }) {

@@ -11,14 +11,12 @@ export interface AuthState {
   site: Warehouse | null;
   channel: Channel | null;
   displayName: string | null;
-  isDoorUnlocked: boolean;
   isLoading: boolean;
   isAdmin: boolean;
   siteScoped: boolean;
 }
 
 interface AuthContextValue extends AuthState {
-  unlockDoor: () => void;
   login: (role: UserRole, site: Warehouse | null, channel: Channel | null, password: string) => Promise<{ success: boolean; error?: string }>;
   loginWithEmail: (email: string, password: string) => Promise<{ success: boolean; error?: string }>;
   logout: () => Promise<void>;
@@ -26,23 +24,6 @@ interface AuthContextValue extends AuthState {
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
-
-// ---- Door password verification ----
-async function verifyDoorPassword(password: string): Promise<boolean> {
-  try {
-    const { data, error } = await supabase
-      .from('app_config')
-      .select('value')
-      .eq('key', 'door_password')
-      .single();
-
-    if (error || !data) return false;
-    // Simple comparison for door password (can be upgraded to bcrypt)
-    return data.value === password;
-  } catch {
-    return false;
-  }
-}
 
 // ---- Provider ----
 export function AuthProvider({ children }: { children: ReactNode }) {
@@ -52,7 +33,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     site: null,
     channel: null,
     displayName: null,
-    isDoorUnlocked: true,
     isLoading: true,
     isAdmin: false,
     siteScoped: false,
@@ -74,7 +54,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             site,
             channel,
             displayName: (metadata?.display_name as string) || null,
-            isDoorUnlocked: true,
             isLoading: false,
             isAdmin: role === '管理员',
             siteScoped: role === '运营',
@@ -101,7 +80,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           site,
           channel,
           displayName: (metadata?.display_name as string) || null,
-          isDoorUnlocked: true,
           isLoading: false,
           isAdmin: role === '管理员',
           siteScoped: role === '运营',
@@ -109,17 +87,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       } else {
         setState({
           user: null, role: null, site: null, channel: null,
-          displayName: null, isDoorUnlocked: true, isLoading: false,
+          displayName: null, isLoading: false,
           isAdmin: false, siteScoped: false,
         });
       }
     });
 
     return () => subscription.unsubscribe();
-  }, []);
-
-  const unlockDoor = useCallback(() => {
-    setState(s => ({ ...s, isDoorUnlocked: true }));
   }, []);
 
   const login = useCallback(async (
@@ -166,7 +140,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     await supabase.auth.signOut();
     setState({
       user: null, role: null, site: null, channel: null,
-      displayName: null, isDoorUnlocked: true, isLoading: false,
+      displayName: null, isLoading: false,
       isAdmin: false, siteScoped: false,
     });
   }, []);
@@ -190,7 +164,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const value: AuthContextValue = {
     ...state,
-    unlockDoor,
     login,
     loginWithEmail,
     logout,

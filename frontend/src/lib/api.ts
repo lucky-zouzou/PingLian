@@ -20,19 +20,6 @@ import {
 import { addDays } from './utils';
 
 // ============================================
-// Door Password
-// ============================================
-export async function verifyDoorPassword(password: string): Promise<boolean> {
-  const { data, error } = await supabase
-    .from('app_config')
-    .select('value')
-    .eq('key', 'door_password')
-    .single();
-  if (error || !data) return false;
-  return data.value === password;
-}
-
-// ============================================
 // SKU Prices
 // ============================================
 export async function fetchSkuPrices(): Promise<Record<string, number>> {
@@ -164,7 +151,7 @@ export async function importInventoryBatch(
   (existing || []).forEach((r) => existingSkuMap.set(r.sku, r.id));
 
   let updated = 0;
-  const updates: Promise<unknown>[] = [];
+  const updates: PromiseLike<unknown>[] = [];
   const newRows: Record<string, unknown>[] = [];
 
   for (const row of rows) {
@@ -699,10 +686,9 @@ export async function resetAccountPassword(
   userId: string,
   newPassword: string,
 ): Promise<{ success: boolean; error?: string }> {
-  const { error } = await supabase.rpc('admin_reset_password_v2', {
-    p_admin_id: adminUserId,
-    p_user_id: userId,
-    p_new_password: newPassword,
+  const { error } = await supabase.rpc('admin_reset_password', {
+    user_id: userId,
+    new_password: newPassword,
   });
   if (error) return { success: false, error: error.message };
   return { success: true };

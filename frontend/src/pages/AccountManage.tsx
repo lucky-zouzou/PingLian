@@ -62,7 +62,8 @@ export function AccountManagePage() {
     if (!newPwd.trim() || newPwd.length < 4) { setError('密码至少 4 位'); return; }
 
     const res = await createAccount({
-      email: newEmail.trim(), password: newPwd, role: newRole,
+      email: isOps ? getAccountEmail('运营', newSite as Warehouse, newChannel) : newEmail.trim(),
+      password: newPwd, role: newRole,
       site: isOps ? newSite as Warehouse : null,
       channel: isOps ? newChannel : null,
       displayName: isOps ? `${newChannel} · ${newSite} · ${newName.trim()}` : `${newRole}${newName.trim() ? '-' + newName.trim() : ''}`,
@@ -180,10 +181,6 @@ export function AccountManagePage() {
                   <div>
                     <label style={labelStyle}>负责人姓名</label>
                     <input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="如：谭雪" style={inputStyle} />
-                  </div>
-                  <div>
-                    <label style={labelStyle}>邮箱（可选）</label>
-                    <input value={newEmail} onChange={(e) => setNewEmail(e.target.value)} placeholder="xxx@loongjump.internal" style={inputStyle} />
                   </div>
                 </>
               )}
