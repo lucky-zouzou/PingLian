@@ -3,7 +3,7 @@ import { LoadingSpinner } from '../components/LoadingSpinner';
 import { Trash2, UserPlus, RefreshCw, Key } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { fetchUserProfiles, deleteAccount, createAccount, resetAccountPassword } from '../lib/api';
-import { ROLES, WAREHOUSES, ALL_CHANNELS, getAccountEmail } from '../lib/constants';
+import { ROLES, WAREHOUSES, ALL_CHANNELS } from '../lib/constants';
 import type { UserProfile, UserRole, Warehouse, Channel } from '../types/database';
 
 const ROLE_COLORS: Record<UserRole, string> = {
@@ -62,7 +62,7 @@ export function AccountManagePage() {
     if (!newPwd.trim() || newPwd.length < 4) { setError('密码至少 4 位'); return; }
 
     const res = await createAccount({
-      email: isOps ? getAccountEmail('运营', newSite as Warehouse, newChannel) : newEmail.trim(),
+      email: isOps ? '' : newEmail.trim(),
       password: newPwd, role: newRole,
       site: isOps ? newSite as Warehouse : null,
       channel: isOps ? newChannel : null,

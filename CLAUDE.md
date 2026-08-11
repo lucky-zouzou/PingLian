@@ -51,6 +51,7 @@ supabase functions deploy advance-batch --project-ref caksmdqlmwsdnnwsaelb
 | `/overview` | 总览 | ✅ 已完成 |
 | `/sales` | 销售（含 Excel 批量导入） | ✅ |
 | `/inventory` | 库存 | ✅ |
+| `/sku` | SKU 管理 | ✅ |
 | `/production` | 生产批次管理 | ✅ |
 | `/tasks` | 任务 | ✅ |
 | `/accounts` | 账户管理（仅管理员） | ✅ |

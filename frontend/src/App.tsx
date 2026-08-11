@@ -28,6 +28,9 @@ const TasksPage = lazy(() =>
 const AccountManagePage = lazy(() =>
   import('./pages/AccountManage').then(m => ({ default: m.AccountManagePage }))
 );
+const SkuPage = lazy(() =>
+  import('./pages/Sku').then(m => ({ default: m.SkuPage }))
+);
 
 // Placeholder 页面（桶文件多个导出，需要 .then 映射）
 const LogisticsPage = lazy(() =>
@@ -74,6 +77,7 @@ function AppContent() {
         <Route path="overview" element={<LazyPage><OverviewPage /></LazyPage>} />
         <Route path="sales" element={<LazyPage><SalesPage /></LazyPage>} />
         <Route path="inventory" element={<LazyPage><InventoryPage /></LazyPage>} />
+        <Route path="sku" element={<LazyPage><SkuPage /></LazyPage>} />
         <Route path="production" element={<LazyPage><ProductionPage /></LazyPage>} />
         <Route path="logistics" element={<LazyPage><LogisticsPage /></LazyPage>} />
         <Route path="tasks" element={<LazyPage><TasksPage /></LazyPage>} />

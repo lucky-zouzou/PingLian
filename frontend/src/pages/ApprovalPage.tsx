@@ -2,7 +2,7 @@ import React, { useState, useMemo, useCallback } from 'react';
 import { LoadingSpinner } from '../components/LoadingSpinner';
 import { Zap, Users, Clock, Plus, Check, X } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
-import { useTasks } from '../hooks/useData';
+import { useTasks, useSkuCatalog } from '../hooks/useData';
 import {
   TASK_STAGES_APPROVAL,
   isApprovalTaskType,
@@ -15,16 +15,19 @@ import { todayStr } from '../lib/utils';
 import { Badge } from '../components/Badge';
 import { StageTracker } from '../components/StageTracker';
 import { TaskCreateModal } from '../components/TaskCreateModal';
-import type { Task, Warehouse } from '../types/database';
+import type { Task } from '../types/database';
 
 export function ApprovalPage() {
-  const { isAdmin, role, siteScoped, site: userSite } = useAuth();
+  const { isAdmin, role, siteScoped, site: userSite, displayName } = useAuth();
   const { data: tasks, loading, error, refetch } = useTasks(siteScoped ? userSite : null);
+  const { data: skuCatalog } = useSkuCatalog();
 
   const [showArchived, setShowArchived] = useState(false);
   const [showModal, setShowModal] = useState(false);
   const [rejectingId, setRejectingId] = useState<string | null>(null);
   const [rejectReason, setRejectReason] = useState('');
+  const [advancingId, setAdvancingId] = useState<string | null>(null);
+  const [advanceComment, setAdvanceComment] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
   // ---- 权限判断 ----
@@ -63,7 +66,9 @@ export function ApprovalPage() {
     if (submitting) return;
     setSubmitting(true);
     try {
-      await advanceTask(taskId, role || '');
+      await advanceTask(taskId, role || '', advanceComment || undefined);
+      setAdvancingId(null);
+      setAdvanceComment('');
       await refetch();
     } catch (e) {
       console.error('审批通过失败', e);
@@ -108,14 +113,21 @@ export function ApprovalPage() {
   };
 
   const handleCreate = async (form: {
-    title: string; department: string; site: Warehouse | null;
-    assignee: string; dueDate: string; type: string;
+    title: string; type: string;
     sku?: string; qty?: number; skuName?: string;
+    items?: { sku: string; qty: number }[];
   }) => {
     if (submitting) return;
     setSubmitting(true);
     try {
-      await createTask({ ...form, creatorRole: role || '' });
+      const base = { creatorRole: role || '', site: userSite, department: role || '', assignee: displayName || '' };
+      if (form.items && form.items.length > 0) {
+        for (const item of form.items) {
+          await createTask({ title: form.title, type: form.type, sku: item.sku, qty: item.qty, ...base });
+        }
+      } else {
+        await createTask({ title: form.title, type: form.type, sku: form.sku, qty: form.qty, skuName: form.skuName, ...base });
+      }
       setShowModal(false);
       await refetch();
     } catch (e) {
@@ -273,6 +285,20 @@ export function ApprovalPage() {
                           取消
                         </button>
                       </div>
+                    ) : advancingId === t.id ? (
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                        <input autoFocus value={advanceComment} onChange={(e) => setAdvanceComment(e.target.value)}
+                          placeholder="通过备注（可选）"
+                          style={{ fontSize: 12, border: '1px solid #e2e8f0', borderRadius: 6, padding: '5px 8px', width: 180, outline: 'none' }} />
+                        <button onClick={() => handleAdvance(t.id)} disabled={submitting} style={{
+                          background: '#334155', color: '#fff', border: 'none',
+                          padding: '5px 10px', borderRadius: 6, fontSize: 12, fontWeight: 500,
+                          cursor: submitting ? 'not-allowed' : 'pointer',
+                        }}>确认通过</button>
+                        <button onClick={() => { setAdvancingId(null); setAdvanceComment(''); }} style={{
+                          background: 'none', border: 'none', color: '#94a3b8', fontSize: 12, cursor: 'pointer',
+                        }}>取消</button>
+                      </div>
                     ) : (
                       <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                         <button onClick={() => setRejectingId(t.id)} style={{
@@ -283,7 +309,7 @@ export function ApprovalPage() {
                         }}>
                           <X size={12} /> 驳回
                         </button>
-                        <button onClick={() => handleAdvance(t.id)} disabled={submitting} style={{
+                        <button onClick={() => { setAdvancingId(t.id); setAdvanceComment(''); }} disabled={submitting} style={{
                           display: 'flex', alignItems: 'center', gap: 3,
                           background: '#334155', color: '#fff', border: 'none',
                           padding: '6px 12px', borderRadius: 6, fontSize: 12, fontWeight: 500,
@@ -314,13 +340,12 @@ export function ApprovalPage() {
         <TaskCreateModal
           onClose={() => setShowModal(false)}
           onSubmit={handleCreate}
-          siteScoped={siteScoped}
-          lockedSite={userSite}
           presets={TASK_PRESETS_APPROVAL}
           defaultType="紧急插单申请"
           title="发起申请"
           submitLabel="提交申请"
           includeDailyTask={false}
+          skuCatalog={skuCatalog || []}
         />
       )}
     </div>

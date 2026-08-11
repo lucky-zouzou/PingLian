@@ -1,54 +1,71 @@
 import { ButtonSpinner } from '../../components/LoadingSpinner';
 import React, { useState, useMemo } from 'react';
 import { useAuth } from '../../contexts/AuthContext';
-import { WAREHOUSES, ALL_CHANNELS, SITE_CHANNELS, DEFAULT_UNIT_PRICE } from '../../lib/constants';
+import { WAREHOUSES, SITE_CHANNELS, DEFAULT_UNIT_PRICE } from '../../lib/constants';
 import { insertSale } from '../../lib/api';
-import type { Warehouse, Channel, InventoryRecord } from '../../types/database';
+import { useSkuCatalog } from '../../hooks/useData';
+import type { Warehouse, Channel } from '../../types/database';
 
 interface SaleModalProps {
   onClose: () => void;
   onSuccess: () => void;
-  inventory: InventoryRecord[];
   prices: Record<string, number>;
 }
 
-export function SaleModal({ onClose, onSuccess, inventory, prices }: SaleModalProps) {
-  const { role, site: userSite, channel: userChannel, isAdmin } = useAuth();
+export function SaleModal({ onClose, onSuccess, prices }: SaleModalProps) {
+  const { data: skuCatalog } = useSkuCatalog();
+  const { role, site: userSite, channel: userChannel, displayName } = useAuth();
   const siteScoped = role === '运营';
 
   const today = new Date().toISOString().slice(0, 10);
   const [date, setDate] = useState(today);
   const [site, setSite] = useState<Warehouse>(siteScoped ? (userSite as Warehouse) : WAREHOUSES[0]);
   const [channel, setChannel] = useState<Channel>(
-    siteScoped ? (userChannel as Channel) : SITE_CHANNELS[WAREHOUSES[0]][0].name,
+    siteScoped && userChannel ? (userChannel as Channel) : SITE_CHANNELS[WAREHOUSES[0]][0].name,
   );
+
+  // 运营用户只能看自己站点的渠道列表
+  const availableSites = useMemo(() => {
+    if (siteScoped && userSite) return [userSite as Warehouse];
+    return WAREHOUSES;
+  }, [siteScoped, userSite]);
+
+  const availableChannels = useMemo(() => {
+    return SITE_CHANNELS[site].map((c) => c.name);
+  }, [site]);
   const [sku, setSku] = useState('');
+  const [skuDropdownOpen, setSkuDropdownOpen] = useState(false);
+  const [skuSearchText, setSkuSearchText] = useState('');
   const [qty, setQty] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
-  // SKU 选项（从库存中提取，H001 系列排前面）
+  // SKU 选项（来自 SKU 管理模块，H001 系列排前面）
   const skuOptions = useMemo(() => {
-    const seen = new Map<string, string>();
-    inventory.forEach((r) => {
-      if (!seen.has(r.sku)) seen.set(r.sku, r.name);
+    const items = (skuCatalog || []).map(r => ({ sku: r.sku, name: r.name }));
+    return items.sort((a, b) => {
+      const aMain = a.sku.startsWith('H001');
+      const bMain = b.sku.startsWith('H001');
+      if (aMain !== bMain) return aMain ? -1 : 1;
+      return a.sku.localeCompare(b.sku);
     });
-    return Array.from(seen.entries())
-      .map(([s, name]) => ({ sku: s, name }))
-      .sort((a, b) => {
-        const aMain = a.sku.startsWith('H001');
-        const bMain = b.sku.startsWith('H001');
-        if (aMain !== bMain) return aMain ? -1 : 1;
-        return a.sku.localeCompare(b.sku);
-      });
-  }, [inventory]);
+  }, [skuCatalog]);
+
+  // 下拉候选项
+  const skuDropdownItems = useMemo(() => {
+    const q = skuSearchText.toLowerCase().trim();
+    if (!q) return skuOptions.slice(0, 50);
+    return skuOptions
+      .filter((item) => item.sku.toLowerCase().includes(q) || item.name.toLowerCase().includes(q))
+      .slice(0, 50);
+  }, [skuOptions, skuSearchText]);
 
   const unitPrice = prices[sku] || DEFAULT_UNIT_PRICE;
   const previewAmount = qty ? Math.round(Number(qty) * unitPrice) : 0;
 
   const handleSubmit = async () => {
     if (!qty || Number(qty) <= 0) return;
-    if (!sku.trim()) { setError('请选择或输入 SKU'); return; }
+    if (!sku.trim()) { setError('请选择 SKU'); return; }
     setLoading(true);
     setError('');
     try {
@@ -60,6 +77,7 @@ export function SaleModal({ onClose, onSuccess, inventory, prices }: SaleModalPr
         qty: Number(qty),
         amount: previewAmount,
         creatorRole: role || '',
+        operatorName: displayName || role || '',
       });
       onSuccess();
     } catch (e) {
@@ -82,45 +100,79 @@ export function SaleModal({ onClose, onSuccess, inventory, prices }: SaleModalPr
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
             <div>
               <label style={labelStyle}>站点</label>
-              {siteScoped ? (
-                <div style={lockedInputStyle}>{userSite}（本站点）</div>
-              ) : (
-                <select value={site} onChange={(e) => {
-                  const newSite = e.target.value as Warehouse;
-                  setSite(newSite);
-                  setChannel(SITE_CHANNELS[newSite][0].name);
-                }} style={selectStyle}>
-                  {WAREHOUSES.map((w) => <option key={w}>{w}</option>)}
-                </select>
-              )}
+              <select value={site} onChange={(e) => {
+                const newSite = e.target.value as Warehouse;
+                setSite(newSite);
+                setChannel(SITE_CHANNELS[newSite][0].name);
+              }} style={siteScoped ? disabledSelectStyle : selectStyle} disabled={siteScoped}>
+                {availableSites.map((w) => <option key={w}>{w}</option>)}
+              </select>
             </div>
             <div>
               <label style={labelStyle}>渠道</label>
-              {siteScoped ? (
-                <div style={lockedInputStyle}>{userChannel}（本渠道）</div>
-              ) : (
-                <select value={channel} onChange={(e) => setChannel(e.target.value as Channel)} style={selectStyle}>
-                  {SITE_CHANNELS[site].map((c) => <option key={c.name}>{c.name}</option>)}
-                </select>
-              )}
+              <select value={channel} onChange={(e) => setChannel(e.target.value as Channel)} style={siteScoped ? disabledSelectStyle : selectStyle} disabled={siteScoped}>
+                {availableChannels.map((c) => <option key={c}>{c}</option>)}
+              </select>
             </div>
           </div>
 
           {/* SKU */}
-          <div>
-            <label style={labelStyle}>SKU（可直接输入编码，或从下拉列表中选）</label>
+          <div style={{ position: 'relative' }}>
+            <label style={labelStyle}>SKU（从已有列表中选择）</label>
             <input
-              value={sku}
-              onChange={(e) => setSku(e.target.value)}
-              list="sale-sku-options"
-              placeholder="输入或选择 SKU"
+              value={skuDropdownOpen ? skuSearchText : (sku ? `${sku} · ${skuOptions.find(o => o.sku === sku)?.name || ''}` : '')}
+              onChange={(e) => {
+                const v = e.target.value;
+                setSkuSearchText(v);
+                setSkuDropdownOpen(true);
+              }}
+              onFocus={() => {
+                setSkuSearchText('');
+                setSkuDropdownOpen(true);
+              }}
+              onBlur={() => {
+                setTimeout(() => {
+                  setSkuDropdownOpen(false);
+                  if (!sku) setSkuSearchText('');
+                }, 150);
+              }}
+              placeholder="搜索或选择 SKU..."
               style={inputStyle}
             />
-            <datalist id="sale-sku-options">
-              {skuOptions.map((o) => (
-                <option key={o.sku} value={o.sku}>{o.name ? `${o.sku} · ${o.name}` : o.sku}</option>
-              ))}
-            </datalist>
+            {skuDropdownOpen && skuDropdownItems.length > 0 && (
+              <div style={{
+                position: 'absolute', top: '100%', left: 0, right: 0,
+                maxHeight: 200, overflowY: 'auto',
+                background: '#fff', border: '1px solid #e2e8f0', borderRadius: 8,
+                boxShadow: '0 8px 24px rgba(0,0,0,0.12)', zIndex: 10,
+                marginTop: 2,
+              }}>
+                {skuDropdownItems.map((item) => (
+                  <div
+                    key={item.sku}
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      setSku(item.sku);
+                      setSkuSearchText('');
+                      setSkuDropdownOpen(false);
+                      setError('');
+                    }}
+                    style={{
+                      padding: '8px 12px',
+                      fontSize: 13,
+                      cursor: 'pointer',
+                      borderBottom: '1px solid #f1f5f9',
+                      transition: 'background 0.1s',
+                    }}
+                    onMouseEnter={(e) => { (e.currentTarget as HTMLDivElement).style.background = '#f1f5f9'; }}
+                    onMouseLeave={(e) => { (e.currentTarget as HTMLDivElement).style.background = '#fff'; }}
+                  >
+                    <span style={{ fontFamily: 'monospace', fontWeight: 500, color: '#334155' }}>{item.sku}</span>
+                    <span style={{ color: '#94a3b8', marginLeft: 10 }}>{item.name}</span>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
 
           {/* 日期 + 销量 */}
@@ -186,8 +238,8 @@ const selectStyle: React.CSSProperties = {
   ...inputStyle, background: '#fff',
 };
 
-const lockedInputStyle: React.CSSProperties = {
-  ...inputStyle, background: '#f8fafc', color: '#64748b',
+const disabledSelectStyle: React.CSSProperties = {
+  ...inputStyle, background: '#f1f5f9', color: '#64748b',
 };
 
 const closeBtnStyle: React.CSSProperties = {

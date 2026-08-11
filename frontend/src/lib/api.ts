@@ -1,6 +1,6 @@
 import { supabase } from './supabase';
 import type {
-  Batch, SalesRecord, InventoryRecord, Task, SkuPrice, TaskLog,
+  Batch, SalesRecord, InventoryRecord, Task, SkuPrice, SkuCatalogItem, TaskLog,
   MonthlyStockingSubmission, NewProductProject, ChangeLogEntry,
   UserProfile,
   Warehouse, Channel, UserRole,
@@ -16,8 +16,10 @@ import {
   DEFAULT_FACTORY,
   DEFAULT_BATCH_QTY,
   BATCH_PLANNED_DATE_OFFSETS,
+  APPROVAL_TYPE_DUE_DAYS,
+  APPROVAL_DEFAULT_DUE_DAYS,
 } from './constants';
-import { addDays } from './utils';
+import { addDays, todaySlash } from './utils';
 
 // ============================================
 // SKU Prices
@@ -54,7 +56,7 @@ export async function fetchSales(
 
 /** 新增单条销售记录 */
 export async function insertSale(record: {
-  date: string; site: string; channel: string; sku: string; qty: number; amount: number; creatorRole: string;
+  date: string; site: string; channel: string; sku: string; qty: number; amount: number; creatorRole: string; operatorName: string;
 }): Promise<void> {
   const id = `${record.date}-${record.site}-${record.channel}-${record.sku}-${Date.now()}`;
   const { error } = await supabase.from('sales').insert({
@@ -66,6 +68,7 @@ export async function insertSale(record: {
     qty: record.qty,
     amount: record.amount,
     creator_role: record.creatorRole,
+    operator_name: record.operatorName,
   });
   if (error) throw error;
 }
@@ -76,6 +79,7 @@ export async function importSalesBatch(
   meta: { date: string; site: string; channel: string },
   prices: Record<string, number>,
   role: string,
+  operatorName: string,
   inventory: InventoryRecord[],
 ): Promise<{ count: number; shortfalls: string[]; unmatchedSkus: string[] }> {
   const shortfalls: string[] = [];
@@ -94,6 +98,7 @@ export async function importSalesBatch(
       qty: row.qty,
       amount: row.qty * price,
       creator_role: role,
+      operator_name: operatorName,
     });
 
     // Deduct inventory
@@ -118,6 +123,41 @@ export async function importSalesBatch(
 }
 
 // ============================================
+// SKU Catalog
+// ============================================
+
+export async function fetchSkuCatalog(): Promise<SkuCatalogItem[]> {
+  const { data, error } = await supabase.from('sku_catalog').select('*').order('sku');
+  if (error) throw error;
+  return (data || []) as SkuCatalogItem[];
+}
+
+export async function insertSku(sku: string, name: string): Promise<void> {
+  const { error } = await supabase.from('sku_catalog').insert({ sku: sku.trim(), name: name.trim() });
+  if (error) throw error;
+}
+
+export async function updateSku(sku: string, name: string): Promise<void> {
+  const { error } = await supabase.from('sku_catalog').update({ name: name.trim() }).eq('sku', sku);
+  if (error) throw error;
+}
+
+export async function deleteSku(sku: string): Promise<void> {
+  const { error } = await supabase.from('sku_catalog').delete().eq('sku', sku);
+  if (error) throw error;
+}
+
+export async function importSkuBatch(rows: { sku: string; name: string }[]): Promise<number> {
+  const clean = rows
+    .map(r => ({ sku: r.sku.trim(), name: r.name.trim() }))
+    .filter(r => r.sku && r.name);
+  if (clean.length === 0) return 0;
+  const { error } = await supabase.from('sku_catalog').upsert(clean, { onConflict: 'sku' });
+  if (error) throw error;
+  return clean.length;
+}
+
+// ============================================
 // Inventory
 // ============================================
 export async function fetchInventory(
@@ -138,65 +178,44 @@ export async function importInventoryBatch(
   site: string,
   channel: string,
 ): Promise<{ updated: number; created: number }> {
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todaySlash();
 
-  // 先查询该站点+渠道下的现有库存记录
-  const { data: existing } = await supabase
+  // 先删除该站点+渠道下的所有旧库存记录，本次上传完全覆盖
+  await supabase
     .from('inventory')
-    .select('id, sku')
+    .delete()
     .eq('warehouse', site)
     .eq('channel', channel);
 
-  const existingSkuMap = new Map<string, string>();
-  (existing || []).forEach((r) => existingSkuMap.set(r.sku, r.id));
-
-  let updated = 0;
-  const updates: PromiseLike<unknown>[] = [];
+  // 批量插入新记录
   const newRows: Record<string, unknown>[] = [];
-
   for (const row of rows) {
     if (!row.sku || row.qty < 0) continue;
     const arrivedAt = row.arrivedAt || today;
-    const existingId = existingSkuMap.get(row.sku);
-    if (existingId) {
-      updated++;
-      updates.push(
-        supabase.from('inventory').update({
-          qty: row.qty,
-          name: row.name || undefined,
-          arrived_at: arrivedAt,
-        }).eq('id', existingId)
-      );
-    } else {
-      newRows.push({
-        id: `${site}-${channel}-${row.sku}`,
-        warehouse: site,
-        channel,
-        sku: row.sku,
-        name: row.name || '',
-        qty: row.qty,
-        arrived_at: arrivedAt,
-      });
-    }
+    newRows.push({
+      id: `${site}-${channel}-${row.sku}`,
+      warehouse: site,
+      channel,
+      sku: row.sku,
+      name: row.name || '',
+      qty: row.qty,
+      arrived_at: arrivedAt,
+    });
   }
 
-  // 并行执行所有更新
-  if (updates.length > 0) await Promise.all(updates);
-
-  // 批量插入新记录
   if (newRows.length > 0) {
     const { error: insertErr } = await supabase.from('inventory').insert(newRows);
     if (insertErr) throw insertErr;
   }
 
-  return { updated, created: newRows.length };
+  return { updated: 0, created: newRows.length };
 }
 
 /** 直接更新单条库存数量 */
 export async function updateInventoryQty(id: string, qty: number): Promise<void> {
   const { error } = await supabase
     .from('inventory')
-    .update({ qty, arrived_at: new Date().toISOString().slice(0, 10) })
+    .update({ qty, arrived_at: todaySlash() })
     .eq('id', id);
   if (error) throw error;
 }
@@ -213,7 +232,7 @@ export async function insertInventoryRecord(record: {
     sku: record.sku,
     name: record.name,
     qty: record.qty,
-    arrived_at: record.arrivedAt || new Date().toISOString().slice(0, 10),
+    arrived_at: record.arrivedAt || todaySlash(),
   }, { onConflict: 'id' });
   if (error) throw error;
 }
@@ -263,6 +282,7 @@ export async function advanceTask(
   const nextStageName = stagesArr[newStage];
   const newStatus = newStage === stagesArr.length - 1 ? '已完成' : '进行中';
   const isApproval = stagesArr === TASK_STAGES_APPROVAL;
+  const isFinal = newStage === stagesArr.length - 1;
 
   const logEntry: TaskLog = {
     at: new Date().toISOString().slice(0, 10),
@@ -290,6 +310,79 @@ export async function advanceTask(
     action: isApproval ? '审批通过' : '推进任务',
     detail: `${task.title} → ${nextStageName}${comment ? `（备注：${comment}）` : ''}`,
   });
+
+  // 4. 审批任务推进到最终阶段 → 自动生成生产批次
+  if (isFinal && isApproval) {
+    const batchToday = todaySlash();
+    const plannedDates = BATCH_PLANNED_DATE_OFFSETS.map(offset => addDays(batchToday, offset));
+
+    if (task.type === '紧急插单申请' && task.sku && task.qty) {
+      const batchId = `B-URGENT-${taskId}`;
+      const { data: existing } = await supabase.from('batches').select('id').eq('id', batchId).single();
+      if (!existing) {
+        // 从库存表查找商品名称
+        const { data: invRow } = await supabase.from('inventory').select('name').eq('sku', task.sku).limit(1).single();
+        const name = invRow?.name || task.sku;
+        await supabase.from('batches').insert({
+          id: batchId, sku: task.sku, name, type: '老款', qty: task.qty,
+          factory: DEFAULT_FACTORY, current_stage: 0, submitted_at: batchToday, creator_role: '供应链',
+          planned_dates: plannedDates, actual_dates: plannedDates.map(() => null),
+          split_delivery: false, shipments: [], delay_note: '',
+          note: `紧急插单申请审批通过自动生成（关联任务：${task.title}）`, urgent: true,
+        });
+        await supabase.from('change_log').insert({
+          at: new Date().toISOString(), role: operatorRole, operator: operatorRole,
+          entity: '批次', entity_id: batchId, action: '紧急插单自动生成批次',
+          detail: `${task.sku} 紧急插单审批通过，自动生成批次 ${batchId}，数量 ${task.qty} 件`,
+        });
+      }
+    }
+
+    if (task.type === '新品立项申请' && task.sku && task.qty) {
+      const batchId = `B-NEWPROD-${taskId}`;
+      const { data: existing } = await supabase.from('batches').select('id').eq('id', batchId).single();
+      if (!existing) {
+        const name = (task.sku_name as string) || task.sku;
+        await supabase.from('batches').insert({
+          id: batchId, sku: task.sku, name, type: '新品', qty: task.qty,
+          factory: DEFAULT_FACTORY, current_stage: 0, submitted_at: batchToday, creator_role: '供应链',
+          planned_dates: plannedDates, actual_dates: plannedDates.map(() => null),
+          split_delivery: false, shipments: [], delay_note: '',
+          note: `新品立项申请审批通过自动生成（关联任务：${task.title}）`, urgent: false,
+        });
+        await supabase.from('change_log').insert({
+          at: new Date().toISOString(), role: operatorRole, operator: operatorRole,
+          entity: '批次', entity_id: batchId, action: '新品立项自动生成批次',
+          detail: `${task.sku}(${name}) 新品立项审批通过，自动生成新品批次 ${batchId}`,
+        });
+      }
+    }
+
+    if (task.type === '备货计划审批' && (task.plan_snapshot as Record<string, unknown> | null)) {
+      const snapshot = task.plan_snapshot as { month: string; items: { sku: string; name: string; total: number; bySite?: Record<string, number>; adjusted?: boolean }[] };
+      const month = snapshot.month;
+      const items = snapshot.items;
+      for (const item of items) {
+        const batchId = `B-${month}-${item.sku}`;
+        const { data: existing } = await supabase.from('batches').select('id').eq('id', batchId).single();
+        if (existing) continue;
+        const siteInfo = item.bySite ? Object.entries(item.bySite).filter(([, q]) => q > 0).map(([s, q]) => `${s} ${q}件`).join('、') : '待分配';
+        await supabase.from('batches').insert({
+          id: batchId, sku: item.sku, name: item.name || item.sku, type: '老款', qty: item.total,
+          factory: DEFAULT_FACTORY, current_stage: 0, submitted_at: batchToday, creator_role: '供应链',
+          planned_dates: plannedDates, actual_dates: plannedDates.map(() => null),
+          split_delivery: false, shipments: [], delay_note: '',
+          note: `${month} 备货计划审批通过自动生成，站点分配意向：${siteInfo}${item.adjusted ? '（数量经供应链调整）' : ''}`,
+          urgent: false,
+        });
+      }
+      await supabase.from('change_log').insert({
+        at: new Date().toISOString(), role: operatorRole, operator: operatorRole,
+        entity: '备货计划', entity_id: '-', action: '审批通过自动生成批次',
+        detail: `${month} 备货计划审批通过，共 ${items.length} 个SKU自动生成生产批次`,
+      });
+    }
+  }
 }
 
 /** 驳回任务 */
@@ -381,7 +474,7 @@ export async function createTask(params: {
   department: string;
   assignee: string;
   site: Warehouse | null;
-  dueDate: string;
+  dueDate?: string;
   type: string;
   creatorRole: string;
   sku?: string | null;
@@ -389,13 +482,16 @@ export async function createTask(params: {
   skuName?: string | null;
 }): Promise<string> {
   const id = `T-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const dueDays = APPROVAL_TYPE_DUE_DAYS[params.type] ?? APPROVAL_DEFAULT_DUE_DAYS;
+  const d = new Date(); d.setDate(d.getDate() + dueDays);
+  const defaultDue = d.toISOString().slice(0, 10);
   const { error } = await supabase.from('tasks').insert({
     id,
     title: params.title,
     department: params.department,
     assignee: params.assignee,
     site: params.site,
-    due_date: params.dueDate,
+    due_date: params.dueDate || defaultDue,
     type: params.type,
     stage: 0,
     status: APPROVAL_TASK_TYPES.includes(params.type as typeof APPROVAL_TASK_TYPES[number]) ? '进行中' : '待处理',

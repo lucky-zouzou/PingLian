@@ -50,6 +50,7 @@ export interface SalesRecord {
   qty: number;
   amount: number;
   creator_role: string;
+  operator_name: string;
   created_at: string;
 }
 
@@ -62,6 +63,12 @@ export interface InventoryRecord {
   qty: number;
   arrived_at: string;
   updated_at: string;
+}
+
+export interface SkuCatalogItem {
+  sku: string;
+  name: string;
+  created_at: string;
 }
 
 export interface BatchAllocation {
@@ -286,6 +293,11 @@ export interface Database {
         Row: SkuPrice;
         Insert: SkuPrice;
         Update: Partial<SkuPrice>;
+      };
+      sku_catalog: {
+        Row: SkuCatalogItem;
+        Insert: Omit<SkuCatalogItem, 'created_at'>;
+        Update: Partial<Omit<SkuCatalogItem, 'sku' | 'created_at'>>;
       };
       sales: {
         Row: SalesRecord;

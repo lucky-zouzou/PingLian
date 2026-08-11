@@ -3,7 +3,7 @@ import { Upload, X } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { WAREHOUSES, ALL_CHANNELS } from '../../lib/constants';
 import { importInventoryBatch } from '../../lib/api';
-import type { Warehouse, Channel } from '../../types/database';
+import type { Warehouse, Channel, SkuCatalogItem } from '../../types/database';
 
 interface Props {
   onClose: () => void;
@@ -11,6 +11,7 @@ interface Props {
   siteScoped: boolean;
   lockedSite: Warehouse | null;
   lockedChannel: Channel | null;
+  skuCatalog: SkuCatalogItem[];
 }
 
 // 库存导入仅支持线上渠道，线下分销不需要库存导入
@@ -37,17 +38,15 @@ function guessColumns(headers: string[]) {
   return { guessSku, guessName, guessQty, guessDate, guessWarehouse, guessChannel };
 }
 
-export function InventoryImportModal({ onClose, onImported, siteScoped, lockedSite, lockedChannel }: Props) {
+export function InventoryImportModal({ onClose, onImported, siteScoped, lockedSite, lockedChannel, skuCatalog }: Props) {
   const [site, setSite] = useState<string>(siteScoped && lockedSite ? lockedSite : WAREHOUSES[0]);
   const [channel, setChannel] = useState<string>(siteScoped && lockedChannel ? lockedChannel : 'TikTok');
   const [fileName, setFileName] = useState('');
   const [workbook, setWorkbook] = useState<XLSX.WorkBook | null>(null);
   const [sheetNames, setSheetNames] = useState<string[]>([]);
   const [sheetName, setSheetName] = useState('');
-  const [headers, setHeaders] = useState<string[]>([]);
   const [rawRows, setRawRows] = useState<Record<string, unknown>[]>([]);
   const [skuCol, setSkuCol] = useState('');
-  const [nameCol, setNameCol] = useState('');
   const [qtyCol, setQtyCol] = useState('');
   const [dateCol, setDateCol] = useState('');
   const [warehouseCol, setWarehouseCol] = useState('');
@@ -60,17 +59,14 @@ export function InventoryImportModal({ onClose, onImported, siteScoped, lockedSi
     const sheet = wb.Sheets[name];
     const json = XLSX.utils.sheet_to_json(sheet, { defval: '' }) as Record<string, unknown>[];
     if (!json.length) {
-      setHeaders([]);
       setRawRows([]);
       setError(`「${name}」这个工作表里没有数据，请换一个工作表试试`);
       return;
     }
     const hdrs = Object.keys(json[0]);
     const { guessSku, guessName, guessQty, guessDate, guessWarehouse, guessChannel } = guessColumns(hdrs);
-    setHeaders(hdrs);
     setRawRows(json);
     setSkuCol(guessSku);
-    setNameCol(guessName);
     setQtyCol(guessQty);
     setDateCol(guessDate);
     setWarehouseCol(guessWarehouse);
@@ -105,23 +101,41 @@ export function InventoryImportModal({ onClose, onImported, siteScoped, lockedSi
     if (workbook) loadSheet(workbook, name);
   };
 
+  // 构建 SKU → 名称映射表
+  const skuNameMap = useMemo(() => {
+    const map = new Map<string, string>();
+    skuCatalog.forEach((item) => map.set(item.sku, item.name));
+    return map;
+  }, [skuCatalog]);
+
   const previewRows = useMemo(() => {
     if (!skuCol || !qtyCol) return [];
     return rawRows
-      .map((r) => ({
-        warehouse: warehouseCol ? String(r[warehouseCol] ?? '').trim() : '',
-        channel: channelCol ? String(r[channelCol] ?? '').trim() : '',
-        sku: String(r[skuCol] ?? '').trim(),
-        name: nameCol ? String(r[nameCol] ?? '').trim() : '',
-        qty: Number(r[qtyCol]) || 0,
-        arrivedAt: dateCol ? String(r[dateCol] ?? '').trim() : '',
-      }))
+      .map((r) => {
+        const sku = String(r[skuCol] ?? '').trim();
+        return {
+          warehouse: warehouseCol ? String(r[warehouseCol] ?? '').trim() : '',
+          channel: channelCol ? String(r[channelCol] ?? '').trim() : '',
+          sku,
+          name: skuNameMap.get(sku) || '',
+          qty: Number(r[qtyCol]) || 0,
+          arrivedAt: dateCol ? String(r[dateCol] ?? '').trim() : '',
+        };
+      })
       .filter((r) => r.sku);
-  }, [rawRows, skuCol, nameCol, qtyCol, dateCol, warehouseCol, channelCol]);
+  }, [rawRows, skuCol, qtyCol, dateCol, warehouseCol, channelCol, skuNameMap]);
 
   const submit = async () => {
     if (previewRows.length === 0) {
-      setError('请先上传文件，并确认 SKU 列/库存数量列选择正确');
+      setError('请先上传文件，确保包含 SKU 和库存数量列');
+      return;
+    }
+    // 校验是否有不在 SKU 目录中的 SKU
+    const unknownSkus = previewRows
+      .map((r) => r.sku)
+      .filter((sku, i, arr) => arr.indexOf(sku) === i && !skuNameMap.has(sku));
+    if (unknownSkus.length > 0) {
+      setError(`以下 ${unknownSkus.length} 个 SKU 不在系统 SKU 目录中，请先在「SKU 管理」中添加：${unknownSkus.slice(0, 10).join('、')}${unknownSkus.length > 10 ? '...' : ''}`);
       return;
     }
     setImporting(true);
@@ -191,12 +205,12 @@ export function InventoryImportModal({ onClose, onImported, siteScoped, lockedSi
 
           {/* File upload */}
           <div>
-            <label style={labelStyle}>上传库存表（WMS/平台导出的 Excel 或 CSV 均可）</label>
+            <div style={{ fontSize: 12, color: '#94a3b8', marginBottom: 6 }}>请按照模版格式上传</div>
             <input
               type="file"
               accept=".xlsx,.xls,.csv"
               onChange={(e) => e.target.files?.[0] && handleFile(e.target.files[0])}
-              style={{ display: 'block', width: '100%', marginTop: 4, fontSize: 13 }}
+              style={{ display: 'block', width: '100%', fontSize: 13 }}
             />
             {fileName && <div style={{ fontSize: 12, color: '#94a3b8', marginTop: 4 }}>已读取：{fileName}</div>}
           </div>
@@ -218,56 +232,6 @@ export function InventoryImportModal({ onClose, onImported, siteScoped, lockedSi
             </div>
           )}
 
-          {/* Column mapping */}
-          {headers.length > 0 && (
-            <>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 12 }}>
-                <div>
-                  <label style={labelStyle}>仓库列（可选）</label>
-                  <select value={warehouseCol} onChange={(e) => setWarehouseCol(e.target.value)} style={selectStyle}>
-                    <option value="">（使用上方选择）</option>
-                    {headers.map((h) => <option key={h} value={h}>{h}</option>)}
-                  </select>
-                </div>
-                <div>
-                  <label style={labelStyle}>渠道列（可选）</label>
-                  <select value={channelCol} onChange={(e) => setChannelCol(e.target.value)} style={selectStyle}>
-                    <option value="">（使用上方选择）</option>
-                    {headers.map((h) => <option key={h} value={h}>{h}</option>)}
-                  </select>
-                </div>
-                <div>
-                  <label style={labelStyle}>SKU 所在列</label>
-                  <select value={skuCol} onChange={(e) => setSkuCol(e.target.value)} style={selectStyle}>
-                    {headers.map((h) => <option key={h} value={h}>{h}</option>)}
-                  </select>
-                </div>
-              </div>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 12 }}>
-                <div>
-                  <label style={labelStyle}>商品名称列（可选）</label>
-                  <select value={nameCol} onChange={(e) => setNameCol(e.target.value)} style={selectStyle}>
-                    <option value="">（不导入名称）</option>
-                    {headers.map((h) => <option key={h} value={h}>{h}</option>)}
-                  </select>
-                </div>
-                <div>
-                  <label style={labelStyle}>库存(件)列（共 {rawRows.length} 行）</label>
-                  <select value={qtyCol} onChange={(e) => setQtyCol(e.target.value)} style={selectStyle}>
-                    {headers.map((h) => <option key={h} value={h}>{h}</option>)}
-                  </select>
-                </div>
-                <div>
-                  <label style={labelStyle}>到仓日期列（可选）</label>
-                  <select value={dateCol} onChange={(e) => setDateCol(e.target.value)} style={selectStyle}>
-                    <option value="">（默认今天）</option>
-                    {headers.map((h) => <option key={h} value={h}>{h}</option>)}
-                  </select>
-                </div>
-              </div>
-            </>
-          )}
-
           {/* Preview table */}
           {previewRows.length > 0 && (
             <div style={{ maxHeight: 180, overflow: 'auto', border: '1px solid #e2e8f0', borderRadius: 8 }}>
@@ -277,7 +241,6 @@ export function InventoryImportModal({ onClose, onImported, siteScoped, lockedSi
                     <th style={{ textAlign: 'left', padding: '6px 10px', color: '#94a3b8', fontWeight: 500 }}>仓库</th>
                     <th style={{ textAlign: 'left', padding: '6px 10px', color: '#94a3b8', fontWeight: 500 }}>渠道</th>
                     <th style={{ textAlign: 'left', padding: '6px 10px', color: '#94a3b8', fontWeight: 500 }}>SKU</th>
-                    <th style={{ textAlign: 'left', padding: '6px 10px', color: '#94a3b8', fontWeight: 500 }}>商品名称</th>
                     <th style={{ textAlign: 'right', padding: '6px 10px', color: '#94a3b8', fontWeight: 500 }}>库存(件)</th>
                     <th style={{ textAlign: 'right', padding: '6px 10px', color: '#94a3b8', fontWeight: 500 }}>到仓日期</th>
                   </tr>
@@ -288,7 +251,6 @@ export function InventoryImportModal({ onClose, onImported, siteScoped, lockedSi
                       <td style={{ padding: '5px 10px', color: '#334155' }}>{r.warehouse || site}</td>
                       <td style={{ padding: '5px 10px', color: '#334155' }}>{r.channel || channel}</td>
                       <td style={{ padding: '5px 10px', color: '#334155' }}>{r.sku}</td>
-                      <td style={{ padding: '5px 10px', color: '#94a3b8' }}>{r.name || '—'}</td>
                       <td style={{ padding: '5px 10px', textAlign: 'right', color: '#334155', fontVariantNumeric: 'tabular-nums' }}>
                         {r.qty.toLocaleString('zh-CN')}
                       </td>
@@ -309,13 +271,13 @@ export function InventoryImportModal({ onClose, onImported, siteScoped, lockedSi
 
           {/* Hint */}
           <div style={{ fontSize: 12, color: '#94a3b8', lineHeight: 1.6 }}>
-            如果 Excel 中包含「仓库」「渠道」列则逐行使用对应值，否则统一使用上方选择的仓库和渠道。导入按 SKU 匹配 upsert：已有 SKU 更新数量和到仓日期，新 SKU 自动新增。
+            每次导入会覆盖该站点+渠道之前的所有库存数据，以本次上传为准。非系统 SKU 将被拦截。
           </div>
 
           {/* Result */}
           {result && (
             <div style={{ padding: '10px 14px', background: '#f0fdf4', color: '#166534', borderRadius: 8, fontSize: 13 }}>
-              导入成功：更新 {result.updated} 个 SKU，新增 {result.created} 个 SKU
+              导入成功：共 {result.created} 个 SKU
             </div>
           )}
 

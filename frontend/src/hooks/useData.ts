@@ -1,7 +1,7 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { supabase } from '../lib/supabase';
 import type {
-  SalesRecord, InventoryRecord, Batch, Task,
+  SalesRecord, InventoryRecord, SkuCatalogItem, Batch, Task,
   NewProductProject, MonthlyStockingSubmission,
   ChangeLogEntry,
 } from '../types/database';
@@ -12,13 +12,17 @@ function useSupabaseQuery<T>(tableName: string, queryBuilder?: () => Promise<{ d
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
+  // 用 ref 保持最新的 queryBuilder，避免 stale closure
+  const queryBuilderRef = useRef(queryBuilder);
+  queryBuilderRef.current = queryBuilder;
+
   const fetch = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
       let result;
-      if (queryBuilder) {
-        result = await queryBuilder();
+      if (queryBuilderRef.current) {
+        result = await queryBuilderRef.current();
       } else {
         result = await supabase.from(tableName).select('*');
       }
@@ -60,6 +64,13 @@ export function useInventory(site?: string | null, channel?: string | null) {
 export function useInventoryForSales() {
   return useSupabaseQuery<InventoryRecord>('inventory', async () =>
     supabase.from('inventory').select('*').order('sku')
+  );
+}
+
+// ---- SKU Catalog ----
+export function useSkuCatalog() {
+  return useSupabaseQuery<SkuCatalogItem>('sku_catalog', async () =>
+    supabase.from('sku_catalog').select('*').order('sku')
   );
 }
 

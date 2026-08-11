@@ -9,6 +9,7 @@ type RouteId =
   | 'overview'
   | 'sales'
   | 'inventory'
+  | 'sku'
   | 'production'
   | 'logistics'
   | 'tasks'
@@ -37,6 +38,7 @@ const NAV_ITEMS: NavItem[] = [
   { id: 'alerts', label: '预警中心', path: '/alerts', roles: ROLES },
   { id: 'log', label: '修改日志', path: '/log', roles: ROLES.filter(r => r !== '运营') },
   { id: 'accounts', label: '账户管理', path: '/accounts', roles: ['管理员'] },
+  { id: 'sku', label: 'SKU 管理', path: '/sku', roles: ROLES },
 ];
 
 export function Layout() {

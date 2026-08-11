@@ -4,29 +4,15 @@ import {
   LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip,
   ResponsiveContainer, BarChart, Bar,
 } from 'recharts';
-import * as XLSX from 'xlsx';
-import { Plus, Upload, Filter, Download } from 'lucide-react';
+import { Plus, Upload, Filter } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
-import { useSales, useInventoryForSales, useSkuPrices } from '../../hooks/useData';
+import { useSales, useInventoryForSales, useSkuPrices, useSkuCatalog } from '../../hooks/useData';
 import { WAREHOUSES, ALL_CHANNELS } from '../../lib/constants';
 import { SaleModal } from './SaleModal';
 import { ImportSalesModal } from './ImportSalesModal';
 import type { Warehouse, Channel, SalesRecord } from '../../types/database';
 
 const fmt = (n: number): string => n.toLocaleString('zh-CN');
-
-/** 下载批量导入模板 */
-function downloadTemplate() {
-  const wb = XLSX.utils.book_new();
-  const rows = [
-    { SKU: 'H001-1-BLACK-L', 销量: 120 },
-    { SKU: 'H001-1-KHAKI-L', 销量: 85 },
-    { SKU: '204-BLACK-F', 销量: 30 },
-  ];
-  const ws = XLSX.utils.json_to_sheet(rows);
-  XLSX.utils.book_append_sheet(wb, ws, '销售数据');
-  XLSX.writeFile(wb, 'LoongJump_销售导入模板.xlsx');
-}
 
 /** 聚合销售数据：按日期统计销量 */
 function buildChartData(
@@ -89,6 +75,14 @@ export function SalesTab() {
   const [showSaleModal, setShowSaleModal] = useState(false);
   const [showImportModal, setShowImportModal] = useState(false);
 
+  // Pagination
+  const PAGE_SIZE = 20;
+  const [page, setPage] = useState(1);
+
+  // Sorting
+  const [sortKey, setSortKey] = useState<string>('');
+  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
+
   // Effective filters
   const effSite = siteFilter !== '全部' ? siteFilter : null;
   const effChannel = channelFilter !== '全部' ? channelFilter : null;
@@ -97,16 +91,36 @@ export function SalesTab() {
   const { data: sales, loading, error, refetch } = useSales(effSite, effChannel);
   const { data: allInventory } = useInventoryForSales();
   const { prices } = useSkuPrices();
+  const { data: skuCatalog } = useSkuCatalog();
 
-  // Filtered data
+  // SKU → 商品名称映射
+  const skuNameMap = useMemo(() => {
+    const map = new Map<string, string>();
+    (skuCatalog || []).forEach((item) => map.set(item.sku, item.name));
+    return map;
+  }, [skuCatalog]);
+
+  // Filtered + sorted data
   const filtered = useMemo(() => {
     let rows = sales;
     if (skuSearch.trim()) {
       const q = skuSearch.toLowerCase();
       rows = rows.filter((r) => r.sku.toLowerCase().includes(q));
     }
+    // 排序
+    if (sortKey) {
+      rows = [...rows].sort((a, b) => {
+        const va = (a as unknown as Record<string, unknown>)[sortKey] ?? '';
+        const vb = (b as unknown as Record<string, unknown>)[sortKey] ?? '';
+        if (typeof va === 'string' && typeof vb === 'string') {
+          return sortDir === 'asc' ? va.localeCompare(vb) : vb.localeCompare(va);
+        }
+        const na = Number(va), nb = Number(vb);
+        return sortDir === 'asc' ? na - nb : nb - na;
+      });
+    }
     return rows;
-  }, [sales, skuSearch]);
+  }, [sales, skuSearch, sortKey, sortDir]);
 
   // Stats
   const stats = useMemo(() => {
@@ -114,6 +128,12 @@ export function SalesTab() {
     const uniqueSkus = new Set(filtered.map((r) => r.sku)).size;
     return { total, uniqueSkus, count: filtered.length };
   }, [filtered]);
+
+  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+  const paged = useMemo(() => {
+    const start = (page - 1) * PAGE_SIZE;
+    return filtered.slice(start, start + PAGE_SIZE);
+  }, [filtered, page]);
 
   // Chart data
   const chartData = useMemo(
@@ -133,6 +153,21 @@ export function SalesTab() {
     refetch();
   }, [refetch]);
 
+  const handleSort = (key: string) => {
+    if (sortKey === key) {
+      setSortDir(d => d === 'asc' ? 'desc' : 'asc');
+    } else {
+      setSortKey(key);
+      setSortDir('asc');
+    }
+    setPage(1);
+  };
+
+  const sortArrow = (key: string) => {
+    if (sortKey !== key) return <span style={{ color: '#cbd5e1', marginLeft: 2 }}> ⇅</span>;
+    return <span style={{ color: '#6366f1', marginLeft: 2 }}>{sortDir === 'asc' ? ' ↑' : ' ↓'}</span>;
+  };
+
   if (loading) return <div style={{ padding: 20, color: '#94a3b8' }}><LoadingSpinner /></div>;
   if (error) return <div style={{ padding: 20, color: '#ef4444' }}>加载失败: {error}</div>;
 
@@ -149,7 +184,7 @@ export function SalesTab() {
           {siteScoped ? (
             <span style={filterBadgeStyle}>{userSite}（本站点）</span>
           ) : (
-            <select value={siteFilter} onChange={(e) => setSiteFilter(e.target.value)} style={miniSelectStyle}>
+            <select value={siteFilter} onChange={(e) => { setSiteFilter(e.target.value); setPage(1); }} style={miniSelectStyle}>
               <option value="全部">全部站点</option>
               {WAREHOUSES.map((w) => <option key={w}>{w}</option>)}
             </select>
@@ -157,7 +192,7 @@ export function SalesTab() {
           {siteScoped ? (
             <span style={filterBadgeStyle}>{userChannel}（本渠道）</span>
           ) : (
-            <select value={channelFilter} onChange={(e) => setChannelFilter(e.target.value)} style={miniSelectStyle}>
+            <select value={channelFilter} onChange={(e) => { setChannelFilter(e.target.value); setPage(1); }} style={miniSelectStyle}>
               <option value="全部">全部渠道</option>
               {ALL_CHANNELS.map((c) => <option key={c}>{c}</option>)}
             </select>
@@ -165,7 +200,7 @@ export function SalesTab() {
           {/* SKU 搜索 */}
           <input
             value={skuSearch}
-            onChange={(e) => setSkuSearch(e.target.value)}
+            onChange={(e) => { setSkuSearch(e.target.value); setPage(1); }}
             placeholder="搜索 SKU"
             style={{ ...miniSelectStyle, width: 140 }}
           />
@@ -175,9 +210,6 @@ export function SalesTab() {
           </button>
           <button onClick={() => setShowImportModal(true)} style={darkBtnStyle}>
             <Upload size={14} /> 批量导入
-          </button>
-          <button onClick={downloadTemplate} style={outlineBtnStyle}>
-            <Download size={14} /> 下载模板
           </button>
         </div>
       </div>
@@ -263,35 +295,42 @@ export function SalesTab() {
         <table style={{ width: '100%', fontSize: 13, borderCollapse: 'collapse' }}>
           <thead>
             <tr style={{ background: '#f8fafc', borderBottom: '1px solid #e2e8f0' }}>
-              <th style={thStyle}>日期</th>
-              <th style={thStyle}>站点</th>
-              <th style={thStyle}>SKU</th>
-              <th style={thStyle}>渠道</th>
-              <th style={thStyle}>渠道负责人</th>
-              <th style={{ ...thStyle, textAlign: 'right' }}>销量</th>
+              <th onClick={() => handleSort('sku')} style={{ ...thStyle, cursor: 'pointer', userSelect: 'none' }}>SKU{sortArrow('sku')}</th>
+              <th style={thStyle}>商品名称</th>
+              <th onClick={() => handleSort('qty')} style={{ ...thStyle, textAlign: 'right', cursor: 'pointer', userSelect: 'none' }}>销量{sortArrow('qty')}</th>
+              <th onClick={() => handleSort('site')} style={{ ...thStyle, cursor: 'pointer', userSelect: 'none' }}>站点{sortArrow('site')}</th>
+              <th onClick={() => handleSort('channel')} style={{ ...thStyle, cursor: 'pointer', userSelect: 'none' }}>渠道{sortArrow('channel')}</th>
+              <th onClick={() => handleSort('operator_name')} style={{ ...thStyle, cursor: 'pointer', userSelect: 'none' }}>负责人{sortArrow('operator_name')}</th>
+              <th onClick={() => handleSort('date')} style={{ ...thStyle, cursor: 'pointer', userSelect: 'none' }}>日期{sortArrow('date')}</th>
             </tr>
           </thead>
           <tbody>
-            {filtered.slice(0, 30).map((r) => (
+            {paged.map((r) => (
               <tr key={r.id} style={{ borderTop: '1px solid #f1f5f9' }}>
-                <td style={tdStyle}>{r.date}</td>
-                <td style={tdStyle}>{r.site}</td>
                 <td style={{ ...tdStyle, fontWeight: 500 }}>{r.sku}</td>
-                <td style={{ ...tdStyle, color: '#64748b' }}>{r.channel}</td>
-                <td style={{ ...tdStyle, color: '#94a3b8' }}>—</td>
+                <td style={{ ...tdStyle, color: '#64748b' }}>{skuNameMap.get(r.sku) || '—'}</td>
                 <td style={{ ...tdStyle, textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{fmt(r.qty)}</td>
+                <td style={tdStyle}>{r.site}</td>
+                <td style={{ ...tdStyle, color: '#64748b' }}>{r.channel}</td>
+                <td style={{ ...tdStyle, color: '#94a3b8' }}>{r.operator_name || '—'}</td>
+                <td style={tdStyle}>{r.date}</td>
               </tr>
             ))}
             {filtered.length === 0 && (
-              <tr><td colSpan={6} style={{ ...tdStyle, textAlign: 'center', color: '#94a3b8', padding: '32px 0' }}>
+              <tr><td colSpan={7} style={{ ...tdStyle, textAlign: 'center', color: '#94a3b8', padding: '32px 0' }}>
                 暂无销售数据
               </td></tr>
             )}
           </tbody>
         </table>
-        {filtered.length > 30 && (
-          <div style={{ padding: '10px 16px', textAlign: 'center', fontSize: 12, color: '#94a3b8', borderTop: '1px solid #f1f5f9' }}>
-            显示前 30 条，共 {filtered.length} 条记录
+        {totalPages > 1 && (
+          <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', gap: 6, padding: '10px 16px', borderTop: '1px solid #f1f5f9', fontSize: 13 }}>
+            <button onClick={() => setPage(1)} disabled={page === 1} style={pageBtnStyle}>首页</button>
+            <button onClick={() => setPage(p => Math.max(1, p - 1))} disabled={page === 1} style={pageBtnStyle}>上一页</button>
+            <span style={{ color: '#64748b', padding: '0 8px' }}>第 {page} / {totalPages} 页</span>
+            <button onClick={() => setPage(p => Math.min(totalPages, p + 1))} disabled={page === totalPages} style={pageBtnStyle}>下一页</button>
+            <button onClick={() => setPage(totalPages)} disabled={page === totalPages} style={pageBtnStyle}>末页</button>
+            <span style={{ color: '#94a3b8', marginLeft: 8 }}>共 {filtered.length} 条</span>
           </div>
         )}
       </div>
@@ -301,7 +340,6 @@ export function SalesTab() {
         <SaleModal
           onClose={() => setShowSaleModal(false)}
           onSuccess={() => { setShowSaleModal(false); handleRefresh(); }}
-          inventory={allInventory}
           prices={prices}
         />
       )}
@@ -311,6 +349,7 @@ export function SalesTab() {
           onSuccess={() => { setShowImportModal(false); handleRefresh(); }}
           inventory={allInventory}
           prices={prices}
+          skuCatalog={skuCatalog || []}
         />
       )}
     </div>
@@ -365,3 +404,9 @@ const thStyle: React.CSSProperties = {
 };
 
 const tdStyle: React.CSSProperties = { padding: '9px 14px', color: '#334155' };
+
+const pageBtnStyle: React.CSSProperties = {
+  padding: '4px 10px', fontSize: 12, borderRadius: 6,
+  border: '1px solid #e2e8f0', background: '#fff', color: '#475569',
+  cursor: 'pointer',
+};

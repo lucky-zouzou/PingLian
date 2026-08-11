@@ -1,17 +1,21 @@
 import React, { useState, useMemo, useCallback } from 'react';
 import { LoadingSpinner } from '../../components/LoadingSpinner';
 import { useAuth } from '../../contexts/AuthContext';
-import { useInventory, useSkuPrices } from '../../hooks/useData';
-import { updateInventoryQty, insertInventoryRecord } from '../../lib/api';
+import { useInventory, useSkuPrices, useSkuCatalog } from '../../hooks/useData';
+import { updateInventoryQty } from '../../lib/api';
 import { WAREHOUSES, ALL_CHANNELS, DEFAULT_UNIT_PRICE, SELLTHROUGH_ALERT_DAYS } from '../../lib/constants';
 import { InventoryImportModal } from './InventoryImportModal';
-import { Upload, RefreshCw, Plus, Download } from 'lucide-react';
+import { Upload, Download } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import type { InventoryRecord, Warehouse, Channel } from '../../types/database';
 
 const fmt = (n: number): string => n.toLocaleString('zh-CN');
-const daysBetween = (a: string, b: string) => Math.round((new Date(`${b}T00:00:00Z`).getTime() - new Date(`${a}T00:00:00Z`).getTime()) / 86400000);
-const todayStr = (): string => new Date().toISOString().slice(0, 10);
+const normalizeDate = (s: string) => s.replace(/\//g, '-');
+const daysBetween = (a: string, b: string) => Math.round((new Date(`${normalizeDate(b)}T00:00:00Z`).getTime() - new Date(`${normalizeDate(a)}T00:00:00Z`).getTime()) / 86400000);
+const todayStr = (): string => {
+  const d = new Date();
+  return `${d.getFullYear()}/${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getDate()).padStart(2, '0')}`;
+};
 
 // 库龄 → 库存状态
 const getStockStatus = (age: number): { label: string; tone: string } => {
@@ -28,16 +32,14 @@ export function InventoryTab() {
   const [skuSearch, setSkuSearch] = useState('');
   const [hideZero, setHideZero] = useState(false);
   const [showImport, setShowImport] = useState(false);
-  const [showAdd, setShowAdd] = useState(false);
 
-  // Add form state
-  const [addWarehouse, setAddWarehouse] = useState<string>(siteScoped && userSite ? userSite : WAREHOUSES[0]);
-  const [addChannel, setAddChannel] = useState<string>(siteScoped && userChannel ? userChannel : 'TikTok');
-  const [addSku, setAddSku] = useState('');
-  const [addName, setAddName] = useState('');
-  const [addQty, setAddQty] = useState('');
-  const [addArrivedAt, setAddArrivedAt] = useState(todayStr());
-  const [addError, setAddError] = useState('');
+  // Pagination
+  const PAGE_SIZE = 20;
+  const [page, setPage] = useState(1);
+
+  // Sorting
+  const [sortKey, setSortKey] = useState<string>('');
+  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
 
   // Inline editing state
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -53,6 +55,9 @@ export function InventoryTab() {
 
   // SKU 单价
   const { prices: skuPrices } = useSkuPrices();
+
+  // SKU 目录（用于新增弹窗下拉选择）
+  const { data: skuCatalog } = useSkuCatalog();
 
   const canAdjust = isAdmin || (siteScoped && userSite && userChannel);
 
@@ -74,7 +79,7 @@ export function InventoryTab() {
     });
   }, [inventory, skuPrices]);
 
-  // ---- 表格筛选 ----
+  // ---- 表格筛选 + 排序 ----
   const filtered = useMemo(() => {
     let rows = enrichedRows;
     if (skuSearch.trim()) {
@@ -84,8 +89,33 @@ export function InventoryTab() {
     if (hideZero) {
       rows = rows.filter((r) => r.qty > 0);
     }
+    // 排序
+    if (sortKey) {
+      rows = [...rows].sort((a, b) => {
+        let va: unknown, vb: unknown;
+        if (sortKey === 'age') {
+          va = a.age ?? -1; vb = b.age ?? -1;
+        } else if (sortKey === 'status') {
+          va = a.age ?? -1; vb = b.age ?? -1;
+        } else {
+          va = (a as unknown as Record<string, unknown>)[sortKey] ?? '';
+          vb = (b as unknown as Record<string, unknown>)[sortKey] ?? '';
+        }
+        if (typeof va === 'string' && typeof vb === 'string') {
+          return sortDir === 'asc' ? va.localeCompare(vb) : vb.localeCompare(va);
+        }
+        const na = Number(va), nb = Number(vb);
+        return sortDir === 'asc' ? na - nb : nb - na;
+      });
+    }
     return rows;
-  }, [enrichedRows, skuSearch, hideZero]);
+  }, [enrichedRows, skuSearch, hideZero, sortKey, sortDir]);
+
+  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+  const paged = useMemo(() => {
+    const start = (page - 1) * PAGE_SIZE;
+    return filtered.slice(start, start + PAGE_SIZE);
+  }, [filtered, page]);
 
   const stats = useMemo(() => {
     const total = filtered.reduce((s, r) => s + r.qty, 0);
@@ -125,32 +155,6 @@ export function InventoryTab() {
     if (e.key === 'Escape') cancelEdit();
   }, [saveEdit, cancelEdit]);
 
-  // ---- Add single record ----
-  const handleAdd = async () => {
-    setAddError('');
-    if (!addSku.trim()) { setAddError('请输入 SKU'); return; }
-    const qty = parseInt(addQty, 10);
-    if (isNaN(qty) || qty < 0) { setAddError('请输入有效数量'); return; }
-    if (!canAdjust) return;
-
-    try {
-      await insertInventoryRecord({
-        warehouse: addWarehouse,
-        channel: addChannel,
-        sku: addSku.trim(),
-        name: addName.trim(),
-        qty,
-        arrivedAt: addArrivedAt,
-      });
-      setAddSku(''); setAddName(''); setAddQty(''); setAddArrivedAt(todayStr());
-      setShowAdd(false);
-      refetch();
-      refetchAll();
-    } catch (e) {
-      setAddError(`添加失败: ${(e as Error).message}`);
-    }
-  };
-
   const handleImported = () => {
     setShowImport(false);
     refetch();
@@ -161,13 +165,28 @@ export function InventoryTab() {
   const downloadTemplate = () => {
     const wb = XLSX.utils.book_new();
     const ws = XLSX.utils.aoa_to_sheet([
-      ['SKU', '商品名称', '库存(件)', '到仓日期'],
-      ['H001-1-BLACK-L', '龙耀布包-黑色-大号', 100, '2026-07-09'],
-      ['204-BLACK-F', '女士斜挎包', 50, '2026-07-09'],
+      ['SKU', '库存(件)', '到仓日期'],
+      ['H001-1-BLACK-L', 100, '2026/08/11'],
+      ['204-BLACK-F', 50, '2026/08/11'],
     ]);
-    ws['!cols'] = [{ wch: 22 }, { wch: 28 }, { wch: 12 }, { wch: 14 }];
+    ws['!cols'] = [{ wch: 22 }, { wch: 12 }, { wch: 14 }];
     XLSX.utils.book_append_sheet(wb, ws, '库存数据');
     XLSX.writeFile(wb, '库存导入模版.xlsx');
+  };
+
+  const handleSort = (key: string) => {
+    if (sortKey === key) {
+      setSortDir(d => d === 'asc' ? 'desc' : 'asc');
+    } else {
+      setSortKey(key);
+      setSortDir('asc');
+    }
+    setPage(1);
+  };
+
+  const sortArrow = (key: string) => {
+    if (sortKey !== key) return <span style={{ color: '#cbd5e1', marginLeft: 2 }}> ⇅</span>;
+    return <span style={{ color: '#6366f1', marginLeft: 2 }}>{sortDir === 'asc' ? ' ↑' : ' ↓'}</span>;
   };
 
   if (loading) return <div style={{ padding: 20, color: '#94a3b8' }}><LoadingSpinner /></div>;
@@ -179,12 +198,6 @@ export function InventoryTab() {
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 }}>
         <h1 style={{ fontSize: 22, fontWeight: 700, color: '#1e293b', margin: 0 }}>库存管理</h1>
         <div style={{ display: 'flex', gap: 8 }}>
-          <button onClick={() => { refetch(); refetchAll(); }} style={outlineBtnStyle}><RefreshCw size={14} /> 刷新</button>
-          {canAdjust && (
-            <button onClick={() => { setShowAdd(true); setAddWarehouse(siteScoped && userSite ? userSite : WAREHOUSES[0]); setAddChannel(siteScoped && userChannel ? userChannel : 'TikTok'); setAddSku(''); setAddName(''); setAddQty(''); setAddArrivedAt(todayStr()); setAddError(''); }} style={outlineBtnStyle}>
-              <Plus size={14} /> 新增
-            </button>
-          )}
           <button onClick={() => setShowImport(true)} style={primaryBtnStyle}>
             <Upload size={14} /> 批量导入
           </button>
@@ -274,23 +287,23 @@ export function InventoryTab() {
       {/* Filters */}
       <div style={{ display: 'flex', gap: 12, marginBottom: 16, flexWrap: 'wrap', alignItems: 'center' }}>
         {!siteScoped && (
-          <select value={siteFilter} onChange={(e) => { setSiteFilter(e.target.value); setChannelFilter('全部'); }}
+          <select value={siteFilter} onChange={(e) => { setSiteFilter(e.target.value); setChannelFilter('全部'); setPage(1); }}
             style={selectFieldStyle}>
             <option value="全部">全部站点</option>
             {WAREHOUSES.map((w) => <option key={w} value={w}>{w}</option>)}
           </select>
         )}
         {!siteScoped && (
-          <select value={channelFilter} onChange={(e) => setChannelFilter(e.target.value)}
+          <select value={channelFilter} onChange={(e) => { setChannelFilter(e.target.value); setPage(1); }}
             style={selectFieldStyle}>
             <option value="全部">全部渠道</option>
             {ALL_CHANNELS.map((c) => <option key={c} value={c}>{c}</option>)}
           </select>
         )}
-        <input value={skuSearch} onChange={(e) => setSkuSearch(e.target.value)} placeholder="搜索 SKU 或名称..."
+        <input value={skuSearch} onChange={(e) => { setSkuSearch(e.target.value); setPage(1); }} placeholder="搜索 SKU 或名称..."
           style={{ padding: '7px 12px', border: '1px solid #e2e8f0', borderRadius: 8, fontSize: 13, outline: 'none', width: 200 }} />
         <label style={{ fontSize: 13, color: '#475569', display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
-          <input type="checkbox" checked={hideZero} onChange={(e) => setHideZero(e.target.checked)} />
+          <input type="checkbox" checked={hideZero} onChange={(e) => { setHideZero(e.target.checked); setPage(1); }} />
           隐藏零库存
         </label>
         {canAdjust && (
@@ -300,22 +313,37 @@ export function InventoryTab() {
 
       {/* Table */}
       <div style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: 12, overflow: 'auto' }}>
+        {/* 库龄状态图例 */}
+        <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 14, padding: '8px 14px', borderBottom: '1px solid #e2e8f0', fontSize: 11, color: '#94a3b8' }}>
+          <span style={{ marginRight: 4 }}>库龄状态：</span>
+          {[
+            { label: '健康 (≤30天)', color: '#22c55e' },
+            { label: '观察 (31-50天)', color: '#64748b' },
+            { label: '预警 (51-60天)', color: '#f59e0b' },
+            { label: '超期 (>60天)', color: '#ef4444' },
+          ].map((s) => (
+            <span key={s.label} style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+              <span style={{ width: 8, height: 8, borderRadius: 2, background: s.color, display: 'inline-block' }} />
+              {s.label}
+            </span>
+          ))}
+        </div>
         <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
           <thead>
             <tr style={{ background: '#f8fafc', borderBottom: '1px solid #e2e8f0' }}>
-              <th style={thStyle}>仓库</th>
-              <th style={thStyle}>渠道</th>
+              <th onClick={() => handleSort('warehouse')} style={{ ...thStyle, cursor: 'pointer', userSelect: 'none' }}>仓库{sortArrow('warehouse')}</th>
+              <th onClick={() => handleSort('channel')} style={{ ...thStyle, cursor: 'pointer', userSelect: 'none' }}>渠道{sortArrow('channel')}</th>
               <th style={thStyle}>运营负责人</th>
-              <th style={thStyle}>SKU</th>
-              <th style={thStyle}>商品名称</th>
-              <th style={{ ...thStyle, textAlign: 'right' }}>库存(件)</th>
-              <th style={{ ...thStyle, textAlign: 'right' }}>到仓日期</th>
-              <th style={{ ...thStyle, textAlign: 'right' }}>库龄(天)</th>
-              <th style={thStyle}>状态</th>
+              <th onClick={() => handleSort('sku')} style={{ ...thStyle, cursor: 'pointer', userSelect: 'none' }}>SKU{sortArrow('sku')}</th>
+              <th onClick={() => handleSort('name')} style={{ ...thStyle, cursor: 'pointer', userSelect: 'none' }}>商品名称{sortArrow('name')}</th>
+              <th onClick={() => handleSort('qty')} style={{ ...thStyle, textAlign: 'right', cursor: 'pointer', userSelect: 'none' }}>库存(件){sortArrow('qty')}</th>
+              <th onClick={() => handleSort('arrived_at')} style={{ ...thStyle, textAlign: 'right', cursor: 'pointer', userSelect: 'none' }}>到仓日期{sortArrow('arrived_at')}</th>
+              <th onClick={() => handleSort('age')} style={{ ...thStyle, textAlign: 'right', cursor: 'pointer', userSelect: 'none' }}>库龄(天){sortArrow('age')}</th>
+              <th onClick={() => handleSort('status')} style={{ ...thStyle, cursor: 'pointer', userSelect: 'none' }}>状态{sortArrow('status')}</th>
             </tr>
           </thead>
           <tbody>
-            {filtered.slice(0, 300).map((r) => {
+            {paged.map((r) => {
               const isEditing = editingId === r.id;
               return (
                 <tr key={r.id} style={{ borderBottom: '1px solid #f1f5f9' }}>
@@ -343,8 +371,7 @@ export function InventoryTab() {
                       <span
                         onClick={() => canAdjust && startEdit(r)}
                         style={{
-                          color: r.qty < 50 ? '#ef4444' : r.qty < 200 ? '#f59e0b' : '#334155',
-                          fontWeight: r.qty < 50 ? 600 : 400,
+                          color: '#334155',
                           cursor: canAdjust ? 'pointer' : 'default',
                           padding: '2px 4px',
                           borderRadius: 4,
@@ -384,6 +411,16 @@ export function InventoryTab() {
         {filtered.length === 0 && (
           <div style={{ padding: 40, textAlign: 'center', color: '#94a3b8', fontSize: 14 }}>暂无库存数据</div>
         )}
+        {totalPages > 1 && (
+          <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', gap: 6, padding: '10px 16px', borderTop: '1px solid #e2e8f0', fontSize: 13 }}>
+            <button onClick={() => setPage(1)} disabled={page === 1} style={pageBtnStyle}>首页</button>
+            <button onClick={() => setPage(p => Math.max(1, p - 1))} disabled={page === 1} style={pageBtnStyle}>上一页</button>
+            <span style={{ color: '#64748b', padding: '0 8px' }}>第 {page} / {totalPages} 页</span>
+            <button onClick={() => setPage(p => Math.min(totalPages, p + 1))} disabled={page === totalPages} style={pageBtnStyle}>下一页</button>
+            <button onClick={() => setPage(totalPages)} disabled={page === totalPages} style={pageBtnStyle}>末页</button>
+            <span style={{ color: '#94a3b8', marginLeft: 8 }}>共 {filtered.length} 条</span>
+          </div>
+        )}
       </div>
 
       {/* ===== Import Modal ===== */}
@@ -394,64 +431,10 @@ export function InventoryTab() {
           siteScoped={siteScoped}
           lockedSite={userSite}
           lockedChannel={userChannel}
+          skuCatalog={skuCatalog || []}
         />
       )}
 
-      {/* ===== Add Single Record Modal ===== */}
-      {showAdd && (
-        <div style={overlayStyle} onClick={(e) => { if (e.target === e.currentTarget) setShowAdd(false); }}>
-          <div style={modalStyle} onClick={(e) => e.stopPropagation()}>
-            <h3 style={{ fontSize: 16, fontWeight: 700, color: '#1e293b', marginBottom: 16 }}>新增库存记录</h3>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
-                <div>
-                  <label style={labelStyle}>仓库</label>
-                  {siteScoped ? (
-                    <div style={{ width: '100%', padding: '8px 12px', border: '1px solid #e2e8f0', borderRadius: 8, fontSize: 13, background: '#f1f5f9', color: '#94a3b8', boxSizing: 'border-box' }}>{userSite}（本站点）</div>
-                  ) : (
-                    <select value={addWarehouse} onChange={(e) => setAddWarehouse(e.target.value)} style={{ ...inputStyle, background: '#fff' }}>
-                      {WAREHOUSES.map((w) => <option key={w} value={w}>{w}</option>)}
-                    </select>
-                  )}
-                </div>
-                <div>
-                  <label style={labelStyle}>渠道</label>
-                  {siteScoped ? (
-                    <div style={{ width: '100%', padding: '8px 12px', border: '1px solid #e2e8f0', borderRadius: 8, fontSize: 13, background: '#f1f5f9', color: '#94a3b8', boxSizing: 'border-box' }}>{userChannel}（本渠道）</div>
-                  ) : (
-                    <select value={addChannel} onChange={(e) => setAddChannel(e.target.value)} style={{ ...inputStyle, background: '#fff' }}>
-                      {ALL_CHANNELS.filter((c) => c !== '线下分销').map((c) => <option key={c} value={c}>{c}</option>)}
-                    </select>
-                  )}
-                </div>
-              </div>
-              <div>
-                <label style={labelStyle}>SKU</label>
-                <input value={addSku} onChange={(e) => setAddSku(e.target.value)} placeholder="如 H001-1-BLACK-L" style={inputStyle} />
-              </div>
-              <div>
-                <label style={labelStyle}>商品名称</label>
-                <input value={addName} onChange={(e) => setAddName(e.target.value)} placeholder="如 龙耀布包-黑色-大号" style={inputStyle} />
-              </div>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
-                <div>
-                  <label style={labelStyle}>库存(件)</label>
-                  <input type="number" value={addQty} onChange={(e) => setAddQty(e.target.value)} placeholder="0" min="0" style={inputStyle} />
-                </div>
-                <div>
-                  <label style={labelStyle}>到仓日期</label>
-                  <input type="date" value={addArrivedAt} onChange={(e) => setAddArrivedAt(e.target.value)} style={inputStyle} />
-                </div>
-              </div>
-              {addError && <div style={{ padding: '8px 12px', background: '#fef2f2', color: '#dc2626', borderRadius: 8, fontSize: 13 }}>{addError}</div>}
-            </div>
-            <div style={{ display: 'flex', gap: 10, marginTop: 18, justifyContent: 'flex-end' }}>
-              <button onClick={() => setShowAdd(false)} style={outlineBtnStyle}>取消</button>
-              <button onClick={handleAdd} style={primaryBtnStyle}>确认添加</button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 }
@@ -481,16 +464,8 @@ const outlineBtnStyle: React.CSSProperties = {
   padding: '8px 16px', background: '#fff', color: '#475569',
   border: '1px solid #e2e8f0', borderRadius: 8, fontSize: 13, cursor: 'pointer',
 };
-const labelStyle: React.CSSProperties = { display: 'block', fontSize: 12, fontWeight: 500, color: '#475569', marginBottom: 4 };
-const inputStyle: React.CSSProperties = {
-  width: '100%', padding: '8px 12px', border: '1px solid #e2e8f0', borderRadius: 8,
-  fontSize: 13, outline: 'none', boxSizing: 'border-box',
-};
-const overlayStyle: React.CSSProperties = {
-  position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.3)',
-  display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000,
-};
-const modalStyle: React.CSSProperties = {
-  background: '#fff', borderRadius: 14, padding: 24, width: 420,
-  boxShadow: '0 12px 40px rgba(0,0,0,0.15)',
+const pageBtnStyle: React.CSSProperties = {
+  padding: '4px 10px', fontSize: 12, borderRadius: 6,
+  border: '1px solid #e2e8f0', background: '#fff', color: '#475569',
+  cursor: 'pointer',
 };

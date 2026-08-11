@@ -1,8 +1,9 @@
 import React, { useState, useMemo, useCallback } from 'react';
 import { LoadingSpinner } from '../../components/LoadingSpinner';
-import { Zap, Users, Clock, Plus, Check, X, ChevronRight } from 'lucide-react';
+import { Zap, Users, Clock, Plus, Check, X, ChevronRight, Download } from 'lucide-react';
+import * as XLSX from 'xlsx';
 import { useAuth } from '../../contexts/AuthContext';
-import { useTasks } from '../../hooks/useData';
+import { useTasks, useSkuCatalog } from '../../hooks/useData';
 import {
   TASK_STAGES_NORMAL,
   TASK_STAGES_APPROVAL,
@@ -17,13 +18,14 @@ import { todayStr } from '../../lib/utils';
 import { Badge } from '../../components/Badge';
 import { StageTracker } from '../../components/StageTracker';
 import { TaskCreateModal } from '../../components/TaskCreateModal';
-import type { Task, Warehouse } from '../../types/database';
+import type { Task } from '../../types/database';
 // ============================================
 // 主页面组件
 // ============================================
 export function TasksTab() {
-  const { isAdmin, role, siteScoped, site: userSite } = useAuth();
+  const { isAdmin, role, siteScoped, site: userSite, displayName } = useAuth();
   const { data: tasks, loading, error, refetch } = useTasks(siteScoped ? userSite : null);
+  const { data: skuCatalog } = useSkuCatalog();
 
   const [statusFilter, setStatusFilter] = useState<string>('全部');
   const [typeFilter, setTypeFilter] = useState<string>('全部');
@@ -31,6 +33,8 @@ export function TasksTab() {
   const [showModal, setShowModal] = useState(false);
   const [rejectingId, setRejectingId] = useState<string | null>(null);
   const [rejectReason, setRejectReason] = useState('');
+  const [advancingId, setAdvancingId] = useState<string | null>(null);
+  const [advanceComment, setAdvanceComment] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
   // ---- 权限判断 ----
@@ -70,7 +74,9 @@ export function TasksTab() {
     if (submitting) return;
     setSubmitting(true);
     try {
-      await advanceTask(taskId, role || '');
+      await advanceTask(taskId, role || '', advanceComment || undefined);
+      setAdvancingId(null);
+      setAdvanceComment('');
       await refetch();
     } catch (e) {
       console.error('操作失败', e);
@@ -114,14 +120,21 @@ export function TasksTab() {
   };
 
   const handleCreate = async (form: {
-    title: string; department: string; site: Warehouse | null;
-    assignee: string; dueDate: string; type: string;
+    title: string; type: string;
     sku?: string; qty?: number; skuName?: string;
+    items?: { sku: string; qty: number }[];
   }) => {
     if (submitting) return;
     setSubmitting(true);
     try {
-      await createTask({ ...form, creatorRole: role || '' });
+      const base = { creatorRole: role || '', site: userSite, department: role || '', assignee: displayName || '' };
+      if (form.items && form.items.length > 0) {
+        for (const item of form.items) {
+          await createTask({ title: form.title, type: form.type, sku: item.sku, qty: item.qty, ...base });
+        }
+      } else {
+        await createTask({ title: form.title, type: form.type, sku: form.sku, qty: form.qty, skuName: form.skuName, ...base });
+      }
       setShowModal(false);
       await refetch();
     } catch (e) {
@@ -130,6 +143,41 @@ export function TasksTab() {
     } finally {
       setSubmitting(false);
     }
+  };
+
+  // ---- 下载汇总表（管理员/供应链） ----
+  const canDownload = isAdmin || role === '供应链';
+
+  const handleDownload = () => {
+    if (!canDownload) return;
+    const monthLabel = new Date().toISOString().slice(0, 7); // YYYY-MM
+    const rows = filteredTasks.map((t) => {
+      const lastLog = Array.isArray(t.log) && t.log.length ? t.log[t.log.length - 1] : null;
+      const stagesArr = isApprovalTaskType(t.type as never) ? TASK_STAGES_APPROVAL : TASK_STAGES_NORMAL;
+      return {
+        '标题': t.title,
+        '类型': t.type,
+        '站点': t.site || '全部',
+        '状态': t.status,
+        '阶段': stagesArr[t.stage] || '',
+        '责任部门': t.department,
+        '责任人': t.assignee,
+        'SKU': t.sku || '',
+        '数量': t.qty ?? '',
+        '截止日期': t.due_date,
+        '提交人': t.creator_role,
+        '最近动态': lastLog ? `${lastLog.by}: ${lastLog.text} (${lastLog.at})` : '',
+      };
+    });
+    const ws = XLSX.utils.json_to_sheet(rows);
+    ws['!cols'] = [
+      { wch: 40 }, { wch: 14 }, { wch: 10 }, { wch: 8 }, { wch: 12 },
+      { wch: 10 }, { wch: 16 }, { wch: 20 }, { wch: 8 }, { wch: 12 },
+      { wch: 10 }, { wch: 40 },
+    ];
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, '任务汇总');
+    XLSX.writeFile(wb, `任务汇总_${monthLabel}.xlsx`);
   };
 
   // ---- 加载/错误状态 ----
@@ -155,6 +203,15 @@ export function TasksTab() {
             <input type="checkbox" checked={showArchived} onChange={(e) => setShowArchived(e.target.checked)} />
             显示已归档
           </label>
+          {canDownload && (
+            <button onClick={handleDownload} style={{
+              display: 'flex', alignItems: 'center', gap: 5,
+              background: '#fff', color: '#334155', border: '1px solid #e2e8f0',
+              padding: '6px 12px', borderRadius: 8, fontSize: 13, fontWeight: 500, cursor: 'pointer',
+            }}>
+              <Download size={13} /> 下载汇总表
+            </button>
+          )}
           <button onClick={() => setShowModal(true)} style={{
             display: 'flex', alignItems: 'center', gap: 6,
             background: '#6366f1', color: '#fff', border: 'none',
@@ -293,6 +350,20 @@ export function TasksTab() {
                           background: 'none', border: 'none', color: '#94a3b8', fontSize: 12, cursor: 'pointer',
                         }}>取消</button>
                       </div>
+                    ) : advancingId === t.id ? (
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                        <input autoFocus value={advanceComment} onChange={(e) => setAdvanceComment(e.target.value)}
+                          placeholder={isApproval ? '通过备注（可选）' : '推进备注（可选）'}
+                          style={{ fontSize: 12, border: '1px solid #e2e8f0', borderRadius: 6, padding: '5px 8px', width: 180, outline: 'none' }} />
+                        <button onClick={() => handleAdvance(t.id)} disabled={submitting} style={{
+                          background: '#334155', color: '#fff', border: 'none',
+                          padding: '5px 10px', borderRadius: 6, fontSize: 12, fontWeight: 500,
+                          cursor: submitting ? 'not-allowed' : 'pointer',
+                        }}>确认{isApproval ? '通过' : '推进'}</button>
+                        <button onClick={() => { setAdvancingId(null); setAdvanceComment(''); }} style={{
+                          background: 'none', border: 'none', color: '#94a3b8', fontSize: 12, cursor: 'pointer',
+                        }}>取消</button>
+                      </div>
                     ) : (
                       <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                         {isApproval && (
@@ -304,7 +375,7 @@ export function TasksTab() {
                             <X size={12} /> 驳回
                           </button>
                         )}
-                        <button onClick={() => handleAdvance(t.id)} disabled={submitting} style={{
+                        <button onClick={() => { setAdvancingId(t.id); setAdvanceComment(''); }} disabled={submitting} style={{
                           display: 'flex', alignItems: 'center', gap: 3,
                           background: '#334155', color: '#fff', border: 'none',
                           padding: '6px 12px', borderRadius: 6, fontSize: 12, fontWeight: 500,
@@ -333,9 +404,8 @@ export function TasksTab() {
         <TaskCreateModal
           onClose={() => setShowModal(false)}
           onSubmit={handleCreate}
-          siteScoped={siteScoped}
-          lockedSite={userSite}
           presets={TASK_PRESETS_FULL}
+          skuCatalog={skuCatalog || []}
         />
       )}
     </div>

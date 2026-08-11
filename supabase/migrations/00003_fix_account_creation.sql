@@ -39,6 +39,7 @@ BEGIN
              WHEN '马来西亚' THEN 'my'
              ELSE '??'
            END
+        || '-' || substring(replace(gen_random_uuid()::text, '-', ''), 1, 6)
         || '@loongjump.internal';
     ELSIF p_role = '运营' THEN
       RETURN jsonb_build_object('error', '运营账号必须指定站点和渠道');
@@ -60,6 +61,11 @@ BEGIN
     WHERE id = auth.uid() AND "role" = '管理员'
   ) THEN
     RETURN jsonb_build_object('error', '仅管理员可操作');
+  END IF;
+
+  -- 检查邮箱是否已存在
+  IF EXISTS (SELECT 1 FROM auth.users WHERE email = v_email) THEN
+    RETURN jsonb_build_object('error', '该邮箱对应的账号已存在：' || v_email || '，请更换站点/渠道或手动输入邮箱');
   END IF;
 
   INSERT INTO auth.users (
