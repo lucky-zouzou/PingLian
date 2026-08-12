@@ -71,6 +71,14 @@ export async function insertSale(record: {
     operator_name: record.operatorName,
   });
   if (error) throw error;
+
+  // 扣减对应库存
+  const invId = `${record.site}-${record.channel}-${record.sku}`;
+  const { data: invRow } = await supabase.from('inventory').select('qty').eq('id', invId).single();
+  if (invRow) {
+    const newQty = Math.max(0, invRow.qty - record.qty);
+    await supabase.from('inventory').update({ qty: newQty }).eq('id', invId);
+  }
 }
 
 /** 批量导入销售并扣减库存 */
