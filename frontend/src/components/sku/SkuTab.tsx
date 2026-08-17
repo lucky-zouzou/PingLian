@@ -1,6 +1,6 @@
 import React, { useState, useMemo, useRef } from 'react';
 import { LoadingSpinner } from '../../components/LoadingSpinner';
-import { Plus, Upload, Download, RefreshCw, Search } from 'lucide-react';
+import { Plus, Upload, Download, Search } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { useAuth } from '../../contexts/AuthContext';
 import { useSkuCatalog } from '../../hooks/useData';
@@ -9,7 +9,9 @@ import { insertSku, updateSku, deleteSku, importSkuBatch } from '../../lib/api';
 const fmt = (n: number): string => n.toLocaleString('zh-CN');
 
 export function SkuTab() {
-  const { isAdmin } = useAuth();
+  const { isAdmin, role } = useAuth();
+  // 新增/批量导入/编辑/删除：管理员 + 所有运营人员
+  const canManage = isAdmin || role === '运营';
   const { data, loading, error, refetch } = useSkuCatalog();
   const [search, setSearch] = useState('');
 
@@ -60,8 +62,6 @@ export function SkuTab() {
 
   // Reset page on search
   const handleSearch = (v: string) => { setSearch(v); setPage(1); };
-
-  const handleRefresh = () => refetch();
 
   const handleSort = (key: string) => {
     if (sortKey === key) {
@@ -164,8 +164,7 @@ export function SkuTab() {
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
         <h1 style={{ fontSize: 22, fontWeight: 700, color: '#1e293b', margin: 0 }}>SKU 管理</h1>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-          <button onClick={handleRefresh} style={outlineBtnStyle}><RefreshCw size={14} /> 刷新</button>
-          {isAdmin && (
+          {canManage && (
             <>
               <button onClick={openAdd} style={primaryBtnStyle}><Plus size={14} /> 新增</button>
               <button onClick={() => fileRef.current?.click()} style={darkBtnStyle}><Upload size={14} /> 批量导入</button>
@@ -207,7 +206,7 @@ export function SkuTab() {
               <th onClick={() => handleSort('sku')} style={{ ...thStyle, cursor: 'pointer', userSelect: 'none' }}>SKU{sortArrow('sku')}</th>
               <th onClick={() => handleSort('name')} style={{ ...thStyle, cursor: 'pointer', userSelect: 'none' }}>商品名称{sortArrow('name')}</th>
               <th onClick={() => handleSort('created_at')} style={{ ...thStyle, textAlign: 'right', cursor: 'pointer', userSelect: 'none' }}>创建时间{sortArrow('created_at')}</th>
-              {isAdmin && <th style={{ ...thStyle, textAlign: 'center', width: 120 }}>操作</th>}
+              {canManage && <th style={{ ...thStyle, textAlign: 'center', width: 120 }}>操作</th>}
             </tr>
           </thead>
           <tbody>
@@ -216,7 +215,7 @@ export function SkuTab() {
                 <td style={{ ...tdStyle, fontFamily: 'monospace', fontWeight: 500 }}>{r.sku}</td>
                 <td style={tdStyle}>{r.name}</td>
                 <td style={{ ...tdStyle, textAlign: 'right', color: '#94a3b8' }}>{r.created_at?.slice(0, 10) || '—'}</td>
-                {isAdmin && (
+                {canManage && (
                   <td style={{ ...tdStyle, textAlign: 'center' }}>
                     <button onClick={() => openEdit(r.sku, r.name)} style={linkBtnStyle}>编辑</button>
                     <button onClick={() => handleDelete(r.sku)} style={{ ...linkBtnStyle, color: '#dc2626', marginLeft: 8 }}>删除</button>
@@ -225,7 +224,7 @@ export function SkuTab() {
               </tr>
             ))}
             {filtered.length === 0 && (
-              <tr><td colSpan={isAdmin ? 4 : 3} style={{ ...tdStyle, textAlign: 'center', color: '#94a3b8', padding: '32px 0' }}>
+              <tr><td colSpan={canManage ? 4 : 3} style={{ ...tdStyle, textAlign: 'center', color: '#94a3b8', padding: '32px 0' }}>
                 暂无 SKU 数据
               </td></tr>
             )}
